@@ -300,7 +300,9 @@ function ts_rgp_post(frm, method, args) {
 // ── form locks ─────────────────────────────────────────────────────────
 function ts_rgp_locks(frm, ctx) {
 	if (TS_RGP_TERMINAL.includes(ctx.status)) {
-		frm.disable_save();
+		// disable_save() clears the primary button, which on a cancelled
+		// doc is Amend; Frappe already makes a cancelled doc read-only.
+		if (frm.doc.docstatus !== 2) frm.disable_save();
 		["expected_return_date", "remarks", "return_photo_1", "return_photo_2",
 			"eway_bill_no", "eway_bill_date"].forEach((f) =>
 			frm.set_df_property(f, "read_only", 1));
