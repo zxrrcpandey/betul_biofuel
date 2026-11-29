@@ -12,8 +12,18 @@ frappe.ui.form.on("TS AI Check Report", {
 		if (!frm._aichk || frm._aichk.name !== frm.doc.name) frm._aichk = { name: frm.doc.name, filter: "all", open: {} };
 		aichk_draw(frm);
 		aichk_file_button(frm);
+		aichk_pdf_button(frm);
 	},
 });
+
+// One click to the coloured PDF of this report (the same print format as the printer icon); the server checks print rights.
+function aichk_pdf_button(frm) {
+	if (!frappe.model.can_print(frm.doctype, frm)) return;
+	frm.add_custom_button(__("Download PDF"), () => {
+		const q = new URLSearchParams({ doctype: frm.doctype, name: frm.doc.name, format: "TS AI Check Report", no_letterhead: 0 });
+		window.open(`/api/method/frappe.utils.print_format.download_pdf?${q}`, "_blank", "noopener");
+	});
+}
 
 // The list exactly as it was checked, one click from its report. `open_file` checks the reader's rights and the
 // stored hash, and sends anything that is not a real PDF or photo as a download.
