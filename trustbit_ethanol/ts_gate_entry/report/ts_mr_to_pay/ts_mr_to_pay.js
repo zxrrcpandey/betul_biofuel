@@ -5,14 +5,14 @@ frappe.query_reports["TS MR to Pay"] = {
 	filters: [
 		{
 			fieldname: "from_date",
-			label: __("MR Date From"),
+			label: __("Date From (MR / Direct PO)"),
 			fieldtype: "Date",
 			default: frappe.defaults.get_user_default("year_start_date") ||
 				frappe.datetime.add_months(frappe.datetime.get_today(), -12)
 		},
 		{
 			fieldname: "to_date",
-			label: __("MR Date To"),
+			label: __("Date To (MR / Direct PO)"),
 			fieldtype: "Date",
 			default: frappe.datetime.get_today()
 		},
@@ -60,6 +60,9 @@ frappe.query_reports["TS MR to Pay"] = {
 			value = frappe.utils.escape_html(String(value));
 		}
 		value = default_formatter(value, row, column, data);
+		if (data && data.is_direct_po && column.fieldname === "mr_no") {
+			value = `<span class="indicator-pill purple">${__("Directly Created PO")}</span>`;
+		}
 		if (column.fieldname === "due_date" && data && data.is_overdue) {
 			value = `<span style="color:var(--red-500,#dc2626);font-weight:600">${value}</span>`;
 		}

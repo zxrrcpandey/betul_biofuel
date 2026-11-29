@@ -11,7 +11,9 @@
 #             receipt reaches renders as a (po, -, pi) row, so an invoice billed
 #             straight from a received PO still shows (sheet: "PI against PO").
 #             Unlike Lead Time Analysis, which keeps invoices PR-exclusive.
-# An MR with no PO renders one row with blank chain columns. Return PIs (debit
+# An MR with no PO renders one row with blank chain columns. A submitted PO
+# with no MR on any line ("Directly Created PO", e.g. coal) is its own anchor,
+# dated by PO date, MR columns blank, tagged purple in the JS. Return PIs (debit
 # notes) are not chain legs — they already reduce the original invoice's
 # outstanding_amount.
 #
@@ -156,6 +158,14 @@ def get_data(filters):
 	)
 
 	po_of_mr, po_meta = _po_leg({m["name"] for m in mrs}, filters)
+	# Directly created POs (no MR on any line) join as their own anchors,
+	# dated by PO date; a specific MR / Service Request filter leaves them out.
+	direct = []
+	if not filters.get("material_request") and mr_type != "Service Request":
+		direct = _direct_pos(filters)
+		po_meta.update({d["name"]: d for d in direct})
+	anchors = [(m["transaction_date"], 0, m) for m in mrs] + [(d["transaction_date"], 1, d) for d in direct]
+	anchors.sort(key=lambda a: (a[0], a[2]["name"]), reverse=True)
 	pr_of_po, pr_meta = _pr_leg(set(po_meta))
 	pi_of_pr, pi_of_po, pi_meta = _pi_legs(set(pr_meta), set(po_meta))
 	advance_due = _advance_due(set(po_meta))
@@ -163,8 +173,7 @@ def get_data(filters):
 	pes = _payment_entries(set(po_meta), set(pi_meta)) if pe_ok else {}
 	preqs = _payment_requests(set(po_meta), set(pi_meta))
 
-	def paths_for(mr):
-		pos = sorted(po_of_mr.get(mr, ()))
+	def paths_for(pos):
 		if not pos:
 			return [(None, None, None)]
 		out = []
@@ -186,8 +195,9 @@ def get_data(filters):
 	today_date = getdate(today())
 	rows = []
 	truncated = False
-	for m in mrs:
-		for po, pr, pi in paths_for(m["name"]):
+	for _date, is_direct, a in anchors:
+		m = {} if is_direct else a
+		for po, pr, pi in paths_for([a["name"]] if is_direct else sorted(po_of_mr.get(a["name"], ()))):
 			if chained_only and po is None:
 				continue  # supplier / PO filter: only chains through those POs
 			pom = po_meta.get(po) or {}
@@ -217,8 +227,8 @@ def get_data(filters):
 					paid_dates.append(d)
 
 			rows.append({
-				"mr_no": m["name"], "mr_date": m["transaction_date"],
-				"mr_approved_date": m["approved_date"],
+				"mr_no": m.get("name"), "mr_date": m.get("transaction_date"),
+				"mr_approved_date": m.get("approved_date"), "is_direct_po": is_direct,
 				"po_no": po, "po_date": pom.get("transaction_date"),
 				"po_approved_date": pom.get("approved_date"),
 				"pr_no": pr or "", "pr_date": prm.get("posting_date"),
@@ -280,6 +290,32 @@ def _po_leg(mr_names, filters):
 			po_of_mr.setdefault(x.pop("mr"), []).append(x["name"])
 			meta[x["name"]] = x
 	return po_of_mr, meta
+
+
+def _direct_pos(filters):
+	"""Submitted, visible POs with no MR on any line, by PO date; same meta
+	shape as _po_leg."""
+	if not ru.hop_readable("Purchase Order"):
+		return []
+	conds = _clauses("Purchase Order", "po", [
+		"""NOT EXISTS (SELECT 1 FROM `tabPurchase Order Item` poi
+		WHERE poi.parent = po.name AND IFNULL(poi.material_request, '') != '')"""])
+	params = {}
+	for key, cond in (("from_date", "po.transaction_date >= %(from_date)s"),
+	                  ("to_date", "po.transaction_date <= %(to_date)s"),
+	                  ("supplier", "po.supplier = %(supplier)s"),
+	                  ("purchase_order", "po.name = %(purchase_order)s")):
+		if filters.get(key):
+			conds.append(cond)
+			params[key] = getdate(filters[key]) if key.endswith("_date") else filters[key]
+	return frappe.db.sql(
+		f"""SELECT po.name, po.transaction_date, DATE(po.ts_approved_date) AS approved_date,
+			po.currency, po.party_account_currency,
+			CASE WHEN IFNULL(po.rounded_total, 0) != 0 THEN po.rounded_total ELSE po.grand_total END AS total
+		FROM `tabPurchase Order` po WHERE {" AND ".join(conds)}""",
+		params,
+		as_dict=True,
+	)
 
 
 def _pr_leg(po_names):
@@ -395,8 +431,9 @@ def _payment_requests(po_names, pi_names):
 
 
 def _summary(rows, truncated):
-	mrs = {r["mr_no"] for r in rows}
+	mrs = {r["mr_no"] for r in rows if r["mr_no"]}
 	pos = {r["po_no"] for r in rows if r["po_no"]}
+	direct = {r["po_no"] for r in rows if r["is_direct_po"]}
 	pis = {}
 	for r in rows:
 		if r["pi_no"]:
@@ -411,6 +448,7 @@ def _summary(rows, truncated):
 	out += [
 		{"label": _("Material Requests"), "value": len(mrs), "datatype": "Int"},
 		{"label": _("Purchase Orders"), "value": len(pos), "datatype": "Int"},
+		{"label": _("Directly Created POs"), "value": len(direct), "datatype": "Int", "indicator": "Purple"},
 		{"label": _("Purchase Invoices"), "value": len(pis), "datatype": "Int"},
 	]
 	if len({r["pi_currency"] for r in pis.values()}) == 1:
