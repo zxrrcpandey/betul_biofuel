@@ -215,11 +215,12 @@ def submit_for_release(name):
 	# v6 G5 at PM submit (back-dated runs only): the stock must have existed on the
 	# Production Date. Runs AFTER the department slots re-pointed their rows and BEFORE
 	# anything is committed — a shortage rolls the whole request back (no WO/SE left).
-	if back_dated:
-		shortages = wo_engine.check_stock_available(release_se)
+	if back_dated or doc.get("run_time"):
+		shortages = wo_engine.check_stock_available(release_se, run_time=doc.get("run_time"))
 		if shortages:
 			frappe.db.rollback()
-			api.throw_stock_shortage(shortages, doc.posting_date, run=doc.name, stage="submit")
+			api.throw_stock_shortage(shortages, shortages[0].get("as_of") or doc.posting_date,
+			                         run=doc.name, stage="submit", run_time=doc.get("run_time"))
 	partial_note = None
 	try:
 		partial_note = api._partial_period_note(doc, covered_windows)
@@ -342,7 +343,9 @@ def approve_release(name):
 	# 3) Stock availability for the release SE rows (avoid NegativeStockError mid-chain).
 	# v6 — the run's locked Production Date governs the release (None = pre-change draft)
 	rel_base = api._release_base_date(doc)
-	shortages = wo_engine.check_stock_available(doc.release_stock_entry, base_date=rel_base)
+	rel_time = doc.get("run_time") if rel_base else None
+	shortages = wo_engine.check_stock_available(doc.release_stock_entry, base_date=rel_base,
+	                                            run_time=rel_time)
 	if shortages:
 		# v6 M13 — English block then Hindi block; stock as of the date the entry posts
 		api.throw_stock_shortage(shortages, shortages[0].get("as_of") or nowdate(),
@@ -352,7 +355,7 @@ def approve_release(name):
 	# Elevated: authorized at this gate, but the SE submit drives nested docs
 	# (Project cost roll-up) whose own perms the Stores Manager doesn't hold.
 	with wo_engine.system_session():
-		wo_engine.submit_release_se(doc.release_stock_entry, base_date=rel_base)
+		wo_engine.submit_release_se(doc.release_stock_entry, base_date=rel_base, run_time=rel_time)
 	released_val = wo_engine.released_value(doc.release_stock_entry)
 	doc.db_set("released_by", frappe.session.user, update_modified=False)
 	doc.db_set("released_at", now_datetime(), update_modified=False)
@@ -678,7 +681,8 @@ def _run_completion_chain(name, settings, actor=None, bp_split=None, fg_split=No
 		# 8 — Manufacture SE (consumes WIP per BOM-scaled qty). Idempotent.
 		manufacture_se = wo_engine.submit_manufacture_se(wo_name, company=company,
 		                                                 bp_split=bp_split, fg_split=fg_split,
-		                                                 after_se=doc.release_stock_entry)
+		                                                 after_se=doc.release_stock_entry,
+		                                                 follow=bool(wo_engine.norm_time(doc.get("run_time"))))
 		if not manufacture_se:
 			manufacture_se = frappe.db.get_value(
 				"Stock Entry",
@@ -693,7 +697,8 @@ def _run_completion_chain(name, settings, actor=None, bp_split=None, fg_split=No
 		return_se = None
 		if settings.get("auto_return_surplus"):
 			return_se, _surplus = wo_engine.auto_return_surplus(wo_name, settings,
-			                                                    after_se=manufacture_se)
+			                                                    after_se=manufacture_se,
+			                                                    follow=bool(wo_engine.norm_time(doc.get("run_time"))))
 
 	except Exception as e:
 		# 13 Nov — undo EVERYTHING this attempt wrote before anything is saved. The

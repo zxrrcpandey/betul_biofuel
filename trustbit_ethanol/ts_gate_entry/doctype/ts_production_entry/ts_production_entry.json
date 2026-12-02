@@ -15,6 +15,7 @@
   "company",
   "column_break_1",
   "posting_date",
+  "run_time",
   "shift",
   "batch_ref",
   "work_order",
@@ -147,6 +148,14 @@
    "fieldtype": "Date",
    "label": "Posting Date",
    "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.flow_type!='Multiple'",
+   "description": "Optional. 24-hour time the run took its material, e.g. 18:30. Empty = the ERP picks the time.",
+   "fieldname": "run_time",
+   "fieldtype": "Data",
+   "label": "Run Time",
+   "length": 8
   },
   {
    "fieldname": "shift",
@@ -492,7 +501,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-07-04 00:00:00",
+ "modified": "2026-12-02 13:30:00",
  "modified_by": "Administrator",
  "module": "TS Gate Entry",
  "name": "TS Production Entry",

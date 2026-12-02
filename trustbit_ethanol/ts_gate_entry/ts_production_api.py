@@ -387,27 +387,31 @@ def _validate_production_date(doc):
 	"""G2: the date is locked once the STORED status is not Draft (binds Administrator).
 	G1/G3/G7 run only on insert or while the STORED status is Draft, so a later save
 	at Awaiting Distribution (days after the run) can never strand the run."""
+	if doc.get("run_time") is not None and not str(doc.run_time).strip():
+		doc.run_time = None  # spaces = no Run Time
 	if not doc.posting_date:
 		return
 	before = None
 	if not doc.is_new():
 		before = doc.get_doc_before_save() or frappe.db.get_value(
-			doc.doctype, doc.name, ["ts_variance_status", "posting_date"], as_dict=True)
+			doc.doctype, doc.name, ["ts_variance_status", "posting_date", "run_time"], as_dict=True)
 	stored = before.get("ts_variance_status") if before else None
 	if stored and stored != "Draft":
 		old = before.get("posting_date")
-		if (str(getdate(old)) if old else None) != str(getdate(doc.posting_date)):
+		from trustbit_ethanol.ts_gate_entry.ts_production_wo import norm_time
+		if ((str(getdate(old)) if old else None) != str(getdate(doc.posting_date))
+		        or norm_time(before.get("run_time")) != norm_time(doc.get("run_time"))):
 			st = escape_html(stored)
 			frappe.throw(_bi(
 				_("<b>Production Date is locked.</b><br>This run is no longer Draft (status: {0}), so its date "
-				  "cannot change.<br><br><b>What to do:</b><ul>"
+				  "and Run Time cannot change.<br><br><b>What to do:</b><ul>"
 				  "<li><b>Not released yet:</b> ask an Admin (System Manager) to open the run and click "
 				  "<b>Release</b> &rarr; <b>Reject (admin)</b>. Then click <b>Revise &amp; Reopen</b>, fix the date "
 				  "and submit again.</li>"
 				  "<li><b>Already released:</b> ask the IT Head. The Stock Entries of this run must be cancelled "
 				  "and a new run entered with the right date.</li></ul>").format(st),
 				"<b>Production Date लॉक है।</b><br>यह run अब Draft में नहीं है (status: {0}), इसलिए इसकी तारीख "
-				"नहीं बदल सकती।<br><br><b>क्या करें:</b><ul>"
+				"और Run Time नहीं बदल सकते।<br><br><b>क्या करें:</b><ul>"
 				"<li><b>अभी release नहीं हुआ:</b> Admin (System Manager) run खोलकर <b>Release</b> &rarr; "
 				"<b>Reject (admin)</b> दबाएँ। फिर <b>Revise &amp; Reopen</b> दबाएँ, तारीख ठीक करें और दोबारा Submit "
 				"करें।</li>"
@@ -420,6 +424,22 @@ def _validate_production_date(doc):
 		frappe.throw(_bi(_("Production Date cannot be in the future. Pick today or an earlier day."),
 		                 "Production Date आगे की नहीं हो सकती। आज या उससे पहले की तारीख चुनें।"),
 		             title=_("Future date"))
+	if doc.get("run_time"):
+		from trustbit_ethanol.ts_gate_entry.ts_production_wo import norm_time
+		# a Data field (Frappe fills an empty Time field with the current time): HH:MM, 24-hour
+		if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?", (doc.run_time or "").strip()):
+			frappe.throw(_bi(_("Run Time must be a 24-hour time like 08:30 or 18:30, or left empty."),
+			                 "Run Time 24 घंटे वाला समय हो, जैसे 08:30 या 18:30, या खाली छोड़ें।"),
+			             title=_("Run Time not clear"))
+		doc.run_time = norm_time(doc.run_time.strip())
+		if (doc.get("flow_type") or "Single") == "Multiple":
+			frappe.throw(_bi(_("Run Time does not work for a Multiple (BOM Connector) run. Leave it empty."),
+			                 "Multiple (BOM Connector) run में Run Time नहीं चलता। इसे खाली छोड़ें।"),
+			             title=_("Run Time not allowed"))
+		if frappe.utils.get_datetime("{0} {1}".format(d, norm_time(doc.run_time))) > now_datetime():
+			frappe.throw(_bi(_("Production Date and Run Time cannot be in the future. Pick an earlier time."),
+			                 "Production Date और Run Time आगे के नहीं हो सकते। पहले का समय चुनें।"),
+			             title=_("Future time"))
 	if d == today:
 		return
 	if (doc.get("flow_type") or "Single") == "Multiple":
@@ -841,11 +861,14 @@ def _refuse_if_consumed(se, check, runs, edges):
 		title=_("Material already counted by production"))
 
 
-def throw_stock_shortage(shortages, on_date, run=None, stage="submit"):
+def throw_stock_shortage(shortages, on_date, run=None, stage="submit", run_time=None):
 	"""M13 — not enough Stock on the date the release posts (PM submit and SM approve). Says, per item,
 	how much is short, and how to fix it: a made item needs its own production run first, a bought item
 	needs a GRN dated that day or earlier."""
 	d = formatdate(on_date)
+	t = escape_html((shortages[0].get("as_of_time") or "") if shortages else "")
+	d_en = "{0} at {1}".format(d, t) if t else d    # 2 Dec 2026 — the moment the release posts
+	d_hi = "{0}, {1} बजे".format(d, t) if t else d
 	en_r, hi_r, made, bought = [], [], [], []
 	for s in shortages:
 		code = s["item_code"]
@@ -880,6 +903,13 @@ def throw_stock_shortage(shortages, on_date, run=None, stage="submit"):
 	fix_hi.append("<li><b>माल किसी दूसरे warehouse में है:</b> Stores से कहें कि {0} या उससे पहले की तारीख का "
 	              "Material Transfer करके उसे ऊपर लिखे warehouse में लाएँ।</li>".format(d))
 	r = _link("ts-production-entry", run) if run else ""
+	# only a run with a Run Time can fix this by its time: an empty one already posts after that day's last arrival
+	if run and stage == "submit" and t and run_time:
+		fix_en.append(_("<li><b>The material came in later that day:</b> open run {0} and change its <b>Run Time</b> "
+		                "to after the time it came in, or empty it (the ERP then takes a time after it came in), "
+		                "and save.</li>").format(r))
+		fix_hi.append("<li><b>माल उस दिन बाद में आया:</b> run {0} खोलें और उसका <b>Run Time</b> माल आने के समय के "
+		              "बाद का करें, या खाली करें (तब ERP माल आने के बाद का समय लेगा), और Save करें।</li>".format(r))
 	if run and stage == "submit":
 		again_en = _("Then open run {0} (or click its Production ID in <b>Recent Production Entries</b>) and click "
 		             "<b>Submit for Release</b>.").format(r)
@@ -892,9 +922,9 @@ def throw_stock_shortage(shortages, on_date, run=None, stage="submit"):
 	frappe.throw(_bi(
 		_("<b>Not enough Stock on {0}.</b><br>The ERP checks the Stock as it was on {0}, not today. On that day "
 		  "there was not enough of:{1}<b>What to do:</b><ul>{2}</ul>{3}").format(
-			d, "<ul>" + "".join(en_r) + "</ul>", "".join(fix_en), again_en),
+			d_en, "<ul>" + "".join(en_r) + "</ul>", "".join(fix_en), again_en),
 		"<b>{0} को Stock कम है।</b><br>ERP {0} का Stock देखता है, आज का नहीं। उस दिन इतना माल नहीं था:{1}"
-		"<b>क्या करें:</b><ul>{2}</ul>{3}".format(d, "<ul>" + "".join(hi_r) + "</ul>", "".join(fix_hi), again_hi)),
+		"<b>क्या करें:</b><ul>{2}</ul>{3}".format(d_hi, "<ul>" + "".join(hi_r) + "</ul>", "".join(fix_hi), again_hi)),
 		title=_("Not enough Stock"))
 
 

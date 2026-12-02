@@ -49,10 +49,27 @@ RELEASE_PURPOSE = "Material Transfer for Manufacture"
 _SLOT = {"release": "23:57:00", "manufacture": "23:58:00", "surplus": "23:59:00"}
 
 
-def posting_slot(base_date, step, after_se=None):
-	"""(posting_date, posting_time) for a chain Stock Entry of a run dated base_date."""
+def norm_time(v):
+	"""A run's Run Time as 'HH:MM:SS', or None when blank (the text as given if it is not a time;
+	_validate_production_date refuses that on save)."""
+	if v is None or not str(v).strip():
+		return None
+	from frappe.utils import get_time
+	try:
+		return get_time(str(v).strip()).strftime("%H:%M:%S")
+	except Exception:
+		return str(v).strip()
+
+
+def posting_slot(base_date, step, after_se=None, run_time=None, follow=False):
+	"""(posting_date, posting_time) for a chain Stock Entry of a run dated base_date.
+	run_time (2 Dec 2026) — the run's chosen Run Time fixes the release moment on any date.
+	follow — the step posts 1 s after its predecessor (runs with a Run Time)."""
 	d = getdate(base_date or nowdate())
-	if d >= getdate(nowdate()):
+	run_time = norm_time(run_time)
+	if run_time and step == "release":
+		dt = get_datetime("{0} {1}".format(d, run_time))
+	elif d >= getdate(nowdate()):
 		dt = now_datetime()
 	else:
 		dt = get_datetime("{0} {1}".format(d, _SLOT[step]))
@@ -62,19 +79,49 @@ def posting_slot(base_date, step, after_se=None):
 		if pred and pred.posting_date:
 			floor = get_datetime("{0} {1}".format(getdate(pred.posting_date),
 			                                      pred.posting_time or "00:00:00"))
-			if dt <= floor:
+			if follow or dt <= floor:
 				cap = get_datetime("{0} 23:59:59.999999".format(getdate(pred.posting_date)))
 				dt = min(add_to_date(floor, seconds=1), cap)
 	return dt.date(), dt.strftime("%H:%M:%S.%f")
 
 
-def stamp_posting(se, base_date, step, after_se=None):
+def release_slot(se, base_date, run_time=None):
+	"""(posting_date, posting_time) of a run's release Stock Entry. A past-dated run with no
+	Run Time posts at 23:57, or 1 s after the latest entry of that day that brought one of its
+	materials into the warehouse it takes them from, if that entry is later (2 Dec 2026: a run
+	can use what another run of the same day made)."""
+	at = posting_slot(base_date, "release", run_time=run_time)
+	d = getdate(base_date or nowdate())
+	if norm_time(run_time) or d >= getdate(nowdate()):
+		return at
+	pairs = {(r.item_code, r.s_warehouse) for r in (se.items or []) if r.item_code and r.s_warehouse}
+	if not pairs:
+		return at
+	rows = frappe.db.sql("""
+		SELECT item_code, warehouse, MAX(TIMESTAMP(posting_date, posting_time)) AS last_in
+		FROM `tabStock Ledger Entry`
+		WHERE is_cancelled = 0 AND actual_qty > 0 AND posting_date = %(d)s
+		  AND voucher_no != %(se)s
+		  AND item_code IN %(items)s AND warehouse IN %(whs)s
+		GROUP BY item_code, warehouse""",
+		{"d": d, "se": se.name or "", "items": tuple({p[0] for p in pairs}),
+		 "whs": tuple({p[1] for p in pairs})}, as_dict=True)
+	last = max((get_datetime(r.last_in) for r in rows if (r.item_code, r.warehouse) in pairs),
+	           default=None)
+	dt = get_datetime("{0} {1}".format(at[0], at[1]))
+	if last and last >= dt:
+		dt = min(add_to_date(last, seconds=1), get_datetime("{0} 23:59:59.999999".format(d)))
+	return dt.date(), dt.strftime("%H:%M:%S.%f")
+
+
+def stamp_posting(se, base_date, step, after_se=None, run_time=None, follow=False):
 	"""Fix a Stock Entry's posting datetime so ERPNext keeps it through save + submit."""
 	se.set_posting_time = 1
-	se.posting_date, se.posting_time = posting_slot(base_date, step, after_se)
+	se.posting_date, se.posting_time = posting_slot(base_date, step, after_se,
+	                                                run_time=run_time, follow=follow)
 
 
-def stamp_after(se, step, after_se):
+def stamp_after(se, step, after_se, follow=False):
 	"""Stamp a successor from its STORED predecessor Stock Entry (never re-reads the
 	run). A predecessor without set_posting_time (pre-deploy draft, Multiple flow)
 	leaves the successor untouched — today's behaviour, byte-identical."""
@@ -82,7 +129,7 @@ def stamp_after(se, step, after_se):
 	                           ["posting_date", "set_posting_time"], as_dict=True)
 	if not pred or not cint(pred.set_posting_time):
 		return False
-	stamp_posting(se, pred.posting_date, step, after_se)
+	stamp_posting(se, pred.posting_date, step, after_se, follow=follow)
 	return True
 
 
@@ -353,7 +400,8 @@ def build_draft_release_se(wo_name, settings, pe=None):
 			apply_cost_center_to_se(se, resolve_production_cost_center(pe))
 			# v6 — the DRAFT carries the run's Production Date so dept-slot re-saves
 			# and the Store Manager's submit keep it (re-stamped at approval)
-			stamp_posting(se, getattr(pe, "posting_date", None), "release")
+			stamp_posting(se, getattr(pe, "posting_date", None), "release",
+			              run_time=getattr(pe, "run_time", None))
 		se.flags.ignore_permissions = True
 		se.insert()  # DRAFT — docstatus 0
 		return se.name
@@ -462,7 +510,7 @@ def _auto_qi_for_se(se):
 	return made
 
 
-def submit_release_se(se_name, base_date=None):
+def submit_release_se(se_name, base_date=None, run_time=None):
 	"""Submit the DRAFT release SE (Store-Manager approve step). WO -> In Process."""
 	se = frappe.get_doc("Stock Entry", se_name)
 	if se.docstatus == 0:
@@ -471,9 +519,10 @@ def submit_release_se(se_name, base_date=None):
 		# the approval time, after any same-day GRN; a past date lands on D 23:57.
 		# base_date = the run's locked Production Date (the draft's own date is desk-editable).
 		if base_date:
-			stamp_posting(se, base_date, "release")
+			se.set_posting_time = 1
+			se.posting_date, se.posting_time = release_slot(se, base_date, run_time)
 		elif cint(se.get("set_posting_time")):
-			stamp_posting(se, se.posting_date, "release")
+			se.posting_date, se.posting_time = release_slot(se, se.posting_date, run_time)
 		se.flags.ignore_permissions = True
 		_submit_from_page(se)  # caller runs this inside system_session() (Administrator)
 	return se.name
@@ -745,7 +794,8 @@ def _consume_from_wo_rows(se):
 	se.calculate_rate_and_amount(raise_error_if_no_rate=False)
 
 
-def submit_manufacture_se(wo_name, company=None, bp_split=None, fg_split=None, after_se=None):
+def submit_manufacture_se(wo_name, company=None, bp_split=None, fg_split=None, after_se=None,
+                          follow=False):
 	"""Create + submit the Manufacture Stock Entry (consumes the Work Order rows = the
 	PM's kept lines and quantities out of WIP, produces FG + by-products). WO
 	auto-Completes when produced_qty == qty.
@@ -794,7 +844,7 @@ def submit_manufacture_se(wo_name, company=None, bp_split=None, fg_split=None, a
 	# v6 — same day as the submitted release SE, one slot later (unchanged when the
 	# release SE was not stamped: pre-deploy draft)
 	if after_se:
-		stamp_after(se, "manufacture", after_se)
+		stamp_after(se, "manufacture", after_se, follow=follow)
 	# 13 Nov — raw material = the Work Order rows, whatever the ERPNext setting says
 	_consume_from_wo_rows(se)
 	# 20 Jul — by-product ACTUALS: the native mapper builds scrap rows BOM-scaled;
@@ -928,7 +978,7 @@ def close_work_order_if_needed(wo_name):
 #  AUTO-RETURN SURPLUS WIP -> STORES  (decision 4)
 # ─────────────────────────────────────────────────────────────────────────
 
-def auto_return_surplus(wo_name, settings, after_se=None):
+def auto_return_surplus(wo_name, settings, after_se=None, follow=False):
 	"""After completion, if leftover released raw material sits in the WIP warehouse
 	(released − BOM-consumed > 0), create + submit a Material Transfer (WIP -> Stores
 	source) to zero it. Returns (return_se_name | None, returned_items list).
@@ -978,7 +1028,7 @@ def auto_return_surplus(wo_name, settings, after_se=None):
 	# v6 — one slot after the submitted Manufacture SE (the locked Multiple-flow caller
 	# passes no predecessor -> unchanged)
 	if after_se:
-		stamp_after(se, "surplus", after_se)
+		stamp_after(se, "surplus", after_se, follow=follow)
 	for row in surplus:
 		se.append("items", {
 			"item_code": row["item_code"],
@@ -1000,7 +1050,7 @@ def auto_return_surplus(wo_name, settings, after_se=None):
 #  PRE-FLIGHT — STOCK AVAILABILITY (BEFORE any submit; Lesson 288)
 # ─────────────────────────────────────────────────────────────────────────
 
-def check_stock_available(se_name, base_date=None):
+def check_stock_available(se_name, base_date=None, run_time=None):
 	"""Return a list of {item_code, warehouse, required, available} for release-SE
 	rows that lack physical stock in their source warehouse, so the caller can BLOCK
 	before submitting (avoids NegativeStockError mid-chain). Empty list = all OK.
@@ -1018,9 +1068,9 @@ def check_stock_available(se_name, base_date=None):
 		return []
 	at = None
 	if base_date:
-		at = posting_slot(base_date, "release")
+		at = release_slot(se, base_date, run_time)
 	elif cint(se.get("set_posting_time")) and se.posting_date:
-		at = posting_slot(se.posting_date, "release")
+		at = release_slot(se, se.posting_date, run_time)
 	shortages = []
 	seen = {}
 	for row in (se.items or []):
@@ -1047,5 +1097,6 @@ def check_stock_available(se_name, base_date=None):
 				"required": req,
 				"available": actual,
 				"as_of": str(at[0]) if at else None,
+				"as_of_time": str(at[1])[:5] if at else None,
 			})
 	return shortages

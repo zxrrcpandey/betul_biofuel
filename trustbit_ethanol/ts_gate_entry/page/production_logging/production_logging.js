@@ -388,6 +388,10 @@ class ProductionLogging {
 							<input type="date" class="inp" id="pl-prod-date" required aria-describedby="pl-date-help pl-date-note">
 							<div class="pl-helper" id="pl-date-help">The day the product was made. Today is filled in. Change it if you are entering an old day.<span class="pl-hi">जिस दिन माल बना, वह तारीख। आज की तारीख भरी है; पुराने दिन की एंट्री हो तो बदलें।</span></div>
 							<div id="pl-date-note" aria-live="polite"></div>
+							<label for="pl-run-time" style="margin-top:10px">Run Time (optional)</label>
+							<input type="time" class="inp" id="pl-run-time" aria-describedby="pl-time-help pl-time-note">
+							<div class="pl-helper" id="pl-time-help">The time the run took its material. Leave it empty and the ERP picks the time: on an old day, just after the material it needs came in that day.<span class="pl-hi">जिस समय run ने माल लिया। खाली छोड़ें तो ERP समय खुद चुनेगा: पुराने दिन पर, ज़रूरी माल उस दिन आने के ठीक बाद।</span></div>
+							<div id="pl-time-note" aria-live="polite"></div>
 						</div>
 						<div class="fld" id="pl-conn-fld" style="display:none">
 						<label>BOM Connector <span class="req">*</span></label>
@@ -497,6 +501,7 @@ class ProductionLogging {
 			});
 			this.$root.on("input", "#pl-produced-qty", () => self.on_produced_change());
 			this.$root.on("input change", "#pl-prod-date", () => self.on_date_change());
+			this.$root.on("input change", "#pl-run-time", () => self.on_date_change());
 			this.$root.on("input", "#pl-rm-body input.qty", function () {
 				self.edit_rm(parseInt($(this).data("idx"), 10), this.value);
 			});
@@ -2165,6 +2170,9 @@ class ProductionLogging {
 			actual_produced_qty: produced,
 			// v6 — Single runs carry the picked Production Date; Multiple keeps the server default (today)
 			...(multi ? {} : { posting_date: pdv || frappe.datetime.now_date() }),
+			// 2 Dec 2026 — optional Run Time (Single runs only)
+			...(!multi && this.$root.find("#pl-run-time").val()
+				? { run_time: this.$root.find("#pl-run-time").val() + ":00" } : {}),
 			standard_batches: 1,
 			materials: materials,
 			byproducts: byproducts,
@@ -2263,13 +2271,36 @@ class ProductionLogging {
 	reset_date() {
 		const today = frappe.datetime.now_date();
 		this.$root.find("#pl-prod-date").attr("max", today).val(today);
+		this.$root.find("#pl-run-time").val("");
 		this.on_date_change();
+	}
+
+	// 2 Dec 2026 — Run Time is in the future only on today's date with a later time
+	time_future() {
+		const v = this.$root.find("#pl-prod-date").val() || "";
+		const t = this.$root.find("#pl-run-time").val() || "";
+		return !!t && v === frappe.datetime.now_date() && t > frappe.datetime.now_time().slice(0, 5);
 	}
 
 	date_ok() {
 		if (this.flow_mode === "multiple") return true;
 		const v = this.$root.find("#pl-prod-date").val();
-		return !!v && v <= frappe.datetime.now_date();
+		return !!v && v <= frappe.datetime.now_date() && !this.time_future();
+	}
+
+	on_time_change() {
+		const $t = this.$root.find("#pl-run-time");
+		const $n = this.$root.find("#pl-time-note").empty();
+		const t = $t.val() || "";
+		const bad = this.time_future();
+		$t.removeClass("date-back date-bad").attr("aria-invalid", bad ? "true" : "false");
+		if (t) {
+			const s = this.esc(t);
+			$t.addClass(bad ? "date-bad" : "date-back");
+			$n.html(bad
+				? `<div class="scale-note err"><span aria-hidden="true">&#10006;</span><span><b>This time is in the future.</b> Pick an earlier time.<span class="pl-hi"><b>यह समय आगे का है।</b> पहले का समय चुनें।</span></span></div>`
+				: `<div class="scale-note date-warn"><span aria-hidden="true">&#9888;</span><span><b>Run Time ${s}.</b> The material is taken at ${s}, production is posted right after it, and Stock is checked at ${s}.<span class="pl-hi"><b>Run Time ${s}।</b> माल ${s} बजे लिया जाएगा, production उसके ठीक बाद, और Stock भी ${s} बजे का देखा जाएगा।</span></span></div>`);
+		}
 	}
 
 	on_date_change() {
@@ -2300,6 +2331,7 @@ class ProductionLogging {
 					`<b>पुरानी तारीख चुनी है: ${d}।</b> माल का release, production और बचे माल की वापसी, ये सब ${d} की तारीख से होंगे। Stock भी ${d} का देखा जाएगा, आज का नहीं।`);
 			}
 		}
+		this.on_time_change();
 		this.recompute_submit_enabled();
 	}
 
