@@ -183,6 +183,8 @@ doctype_js = {
 	"Purchase Invoice": "public/js/pr_pi_columns.js",
 	# v2.16.5 — header Cost Center / Project cascade to item rows
 	"Stock Entry": "public/js/stock_entry_header_dims.js",
+	# Token Journey button on the TS Token form (ts_token.js itself is not changed)
+	"TS Token": "public/js/ts_token_journey.js",
 }
 
 
@@ -570,6 +572,10 @@ scheduler_events = {
 			# v2.49.0 — RGP Phase C: overdue-pass daily digest + Sec 143 statutory alarms (bell-only, log-deduped, fail-soft)
 			"trustbit_ethanol.ts_gate_entry.ts_rgp_overdue.remind_rgp_overdue",
 			"trustbit_ethanol.ts_gate_entry.ts_rgp_overdue.scan_sec143_alarms",
+		],
+		# Token Journey weekly Excel, Saturday 09:00 site time; does nothing unless site_config ts_token_journey_weekly = 1
+		"0 9 * * 6": [
+			"trustbit_ethanol.ts_gate_entry.report.ts_token_journey.journey_excel.saturday_files",
 		],
 		# v2.29.0 — Notification Trail: monthly evidence archive (private CSV;
 		# extends the audit trail beyond core clear_old_logs' 180-day deletion)

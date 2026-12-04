@@ -1,0 +1,28 @@
+{
+ "content": null,
+ "creation": "2026-12-04 14:35:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-04 14:35:00",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "token-journey",
+ "owner": "Administrator",
+ "page_name": "token-journey",
+ "roles": [
+  {"role": "MD"},
+  {"role": "CEO"},
+  {"role": "Accounts Manager"},
+  {"role": "Accounts User"},
+  {"role": "Stores Manager"},
+  {"role": "Stores User"},
+  {"role": "IT Head"},
+  {"role": "System Manager"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Token Journey"
+}

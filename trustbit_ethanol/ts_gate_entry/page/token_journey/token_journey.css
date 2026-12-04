@@ -1,0 +1,39 @@
+/* Token Journey page — Frappe colour variables only, so dark mode follows the theme. */
+.tj-root { padding: 8px 0 32px; }
+.tj-empty { color: var(--text-muted); padding: 40px 0; text-align: center; }
+.tj-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.tj-sentence { font-size: var(--text-lg); color: var(--text-color); }
+.tj-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius-md); padding: 14px 16px; margin-bottom: 12px; }
+.tj-title { font-weight: 600; font-size: var(--text-lg); margin-bottom: 10px; }
+.tj-steps { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
+.tj-step { display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; font-size: var(--text-sm); }
+.tj-step::before { content: ""; position: absolute; top: 12px; left: -50%; width: 100%; height: 3px; background: var(--border-color); z-index: 0; }
+.tj-step:first-child::before { display: none; }
+.tj-step.tj-done::before, .tj-step.tj-now::before { background: var(--green-500); }
+.tj-dot { position: relative; z-index: 1; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; background: var(--control-bg); color: var(--text-muted); border: 1px solid var(--border-color); }
+.tj-done .tj-dot { background: var(--green-500); color: #fff; border-color: var(--green-500); }
+.tj-now .tj-dot { background: var(--orange-500); color: #fff; border-color: var(--orange-500); box-shadow: 0 0 0 4px var(--bg-orange); }
+.tj-na .tj-dot, .tj-notpressed .tj-dot { border-style: dashed; }
+.tj-label { margin-top: 4px; color: var(--text-color); }
+.tj-pending .tj-label, .tj-na .tj-label, .tj-notpressed .tj-label { color: var(--text-muted); }
+.tj-time { color: var(--text-muted); font-size: var(--text-xs); min-height: 16px; }
+.tj-info { display: grid; grid-template-columns: max-content 1fr max-content 1fr; gap: 6px 16px; font-size: var(--text-md); }
+.tj-k { color: var(--text-muted); }
+.tj-lanes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.tj-lane-title { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); font-weight: 600; margin-bottom: 8px; }
+.tj-doc { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius); padding: 8px 10px; margin-bottom: 8px; }
+.tj-doc-head { display: flex; justify-content: space-between; gap: 6px; align-items: center; font-weight: 600; flex-wrap: wrap; }
+.tj-doc-head .indicator-pill { white-space: nowrap; }
+.tj-doc-sub { color: var(--text-muted); font-size: var(--text-sm); margin-top: 2px; }
+.tj-cancelled { opacity: .6; }
+.tj-cancelled .tj-doc-head a { text-decoration: line-through; color: var(--text-muted); }
+.tj-none { border-style: dashed; color: var(--text-muted); font-size: var(--text-sm); }
+@media (max-width: 1200px) { .tj-lanes { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 768px) {
+	.tj-lanes { grid-template-columns: 1fr; }
+	.tj-info { grid-template-columns: max-content 1fr; }
+	.tj-steps { grid-template-columns: 1fr; gap: 0; }
+	.tj-step { flex-direction: row; gap: 10px; text-align: left; padding: 6px 0 6px 2px; }
+	.tj-step::before { top: -50%; left: 14px; width: 3px; height: 100%; }
+	.tj-label { margin-top: 0; flex: 1; }
+}

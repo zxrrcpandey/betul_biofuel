@@ -38,6 +38,9 @@ from frappe.utils import strip_html
 
 IN_CHUNK = 1000
 
+# Columns visible_docs may select by (they are written into the SQL text).
+VISIBLE_KEYS = ("name", "token_number", "ts_token", "return_against")
+
 # The four doctypes governed by the maize confidentiality system (Lesson 297).
 CONFIDENTIAL_DOCTYPES = (
 	"Purchase Order", "Purchase Receipt", "Purchase Invoice", "Material Request",
@@ -81,11 +84,14 @@ def conf_match_clauses(doctype, alias):
 	return conds
 
 
-def visible_docs(doctype, alias, names, extra_cols="", docstatus=(1,)):
-	"""Rows of `doctype` from `names` that this user may see, with optional
-	extra columns (prefixed ', '). Applies the full rule set: hop-readable
-	gate, docstatus filter (None = no filter), confidentiality clause and
-	match conditions. Empty input or unreadable hop -> []."""
+def visible_docs(doctype, alias, names, extra_cols="", docstatus=(1,), key="name"):
+	"""Rows of `doctype` whose `key` column (default `name`) is in `names` and
+	that this user may see, with optional extra columns (prefixed ', '). Applies
+	the full rule set: hop-readable gate, docstatus filter (None = no filter),
+	confidentiality clause and match conditions. Empty input or unreadable
+	hop -> []. `key` is a fixed column name from code, never user input."""
+	if key not in VISIBLE_KEYS:
+		frappe.throw("Invalid key column")
 	if not names:
 		return []
 	if not hop_readable(doctype):
@@ -102,7 +108,7 @@ def visible_docs(doctype, alias, names, extra_cols="", docstatus=(1,)):
 	for chunk in chunked(names):
 		out += frappe.db.sql(
 			f"""SELECT {alias}.name{extra_cols} FROM `tab{doctype}` {alias}
-			WHERE {alias}.name IN %(names)s{where}""",
+			WHERE {alias}.{key} IN %(names)s{where}""",
 			{"names": chunk},
 			as_dict=True,
 		)
