@@ -92,7 +92,12 @@ def main():
 			cards = {c["label"]: c["value"] for c in run("TS Token Journey", filters=F)["report_summary"]}
 			check(f"{label}: invoice cards say No access", cards.get("Invoiced") == tj.NO_ACCESS)
 		frappe.set_user("Administrator")
-	if g1 and "Stores User" not in frappe.get_roles(g1) and "MD" not in frappe.get_roles(g1):
+	rep_roles = set(frappe.get_all("Has Role", {"parent": "TS Token Journey", "parenttype": "Report"}, pluck="role"))
+	g1 = next((u for u in frappe.get_all("Has Role", {"role": "G1 Security", "parenttype": "User"}, pluck="parent")
+		if u not in ("Administrator", "Guest") and frappe.db.get_value("User", u, "enabled")
+		and not rep_roles & set(frappe.get_roles(u))), None)
+	check("a G1 user without any report role exists on this site", bool(g1))
+	if g1:
 		frappe.set_user(g1)
 		check("G1 Security: report refused", raises(lambda: run("TS Token Journey", filters=F), frappe.PermissionError))
 		check("G1 Security: Excel refused", raises(je.check_access, frappe.PermissionError))
@@ -170,6 +175,24 @@ def main():
 		frappe.set_user(nolook)
 		check("page: user without token read refused", raises(lambda: tj.get_journey(tok), frappe.PermissionError))
 		frappe.set_user("Administrator")
+	# --- Accounts access seeder (upsert, read + report only)
+	before = frappe.db.count("Custom DocPerm", {"parent": "TS Token"})
+	tj.seed_report_access()
+	tj.seed_report_access()
+	check("access seeder is idempotent", frappe.db.count("Custom DocPerm", {"parent": "TS Token"}) <= before + 2)
+	for role in tj.REPORT_READERS:
+		if not frappe.db.exists("Role", role):
+			continue
+		p = frappe.db.get_value("Custom DocPerm", {"parent": "TS Token", "role": role, "permlevel": 0, "if_owner": 0},
+			["read", "report", "write", "create", "delete", "submit", "cancel"], as_dict=True) or {}
+		check(f"{role}: read + report on TS Token",
+			p.get("read") == 1 and p.get("report") == 1)
+		u = holder(role)
+		if u and set(frappe.get_roles(u)) & {role}:
+			frappe.set_user(u)
+			check(f"{role}: report runs", bool(run("TS Token Journey", filters=dict(F, view="Threads"))["result"] is not None))
+			frappe.set_user("Administrator")
+
 	# --- F2. rules over every material token on this site
 	allc = tj.load(frappe.get_all("TS Token", filters={"entry_type": "Material"}, pluck="name"))
 	opened = {tk for tk, c in allc.items() if tj.where_now(c)[2]}

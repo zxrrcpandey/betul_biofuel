@@ -734,3 +734,26 @@ def get_journey(token=None):
 				"empty": (NOT_IN_ERP if c.pay.readable else NO_ACCESS) if live_pi and not pays else ""},
 		],
 	}
+
+
+# ---------------------------------------------------------------- access (after_migrate)
+
+REPORT_READERS = ("Accounts Manager", "Accounts User")
+
+
+def seed_report_access():
+	"""Accounts roles may run this report, which needs read + report on TS Token.
+	Upsert, only ever adds read / report: never write, never removes a row (L292)."""
+	from frappe.permissions import add_permission, update_permission_property
+
+	for role in REPORT_READERS:
+		if not frappe.db.exists("Role", role):
+			continue
+		row = {"parent": "TS Token", "role": role, "permlevel": 0, "if_owner": 0}
+		if not frappe.db.exists("Custom DocPerm", row):
+			# a new row carries Custom DocPerm's default export=1, which these roles do not get
+			if add_permission("TS Token", role, 0):
+				update_permission_property("TS Token", role, 0, "export", 0)
+		for ptype in ("read", "report"):
+			if not cint(frappe.db.get_value("Custom DocPerm", row, ptype)):
+				update_permission_property("TS Token", role, 0, ptype, 1)

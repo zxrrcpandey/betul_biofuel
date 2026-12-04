@@ -870,7 +870,7 @@ def get_whatsapp_log(start=0, page_length=20):
 
 def after_migrate_notification_center():
     for fn in (_seed_settings_field, _seed_workspace_shortcut, _seed_notification_audience,
-               _seed_inspection_result_readers):
+               _seed_inspection_result_readers, _seed_token_journey_access):
         try:
             fn()
         except Exception:
@@ -926,6 +926,12 @@ def _seed_inspection_result_readers():
                 update_permission_property(doctype, role, 0, "export", 0)
         elif not cint(frappe.db.get_value("Custom DocPerm", row, "read")):
             update_permission_property(doctype, role, 0, "read", 1)
+
+
+def _seed_token_journey_access():
+    """v2.85.20 — Accounts roles may run the TS Token Journey report."""
+    from trustbit_ethanol.ts_gate_entry.report.ts_token_journey.ts_token_journey import seed_report_access
+    seed_report_access()
 
 
 def _seed_settings_field():
