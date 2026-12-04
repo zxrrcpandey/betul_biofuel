@@ -302,7 +302,8 @@ doc_events = {
 		],
 		"on_submit": "trustbit_ethanol.ts_gate_entry.stores_receiving_api.pr_on_submit_update_token",
 		"on_cancel": "trustbit_ethanol.ts_gate_entry.stores_receiving_api.pr_on_cancel_clear_token",
-		"after_delete": "trustbit_ethanol.ts_gate_entry.stores_receiving_api.pr_after_delete_clear_token",
+		# on_trash runs before Frappe's link check, so a draft PR the token points to can be deleted
+		"on_trash": "trustbit_ethanol.ts_gate_entry.stores_receiving_api.pr_after_delete_clear_token",
 	},
 	"Purchase Invoice": {
 		"before_validate": [

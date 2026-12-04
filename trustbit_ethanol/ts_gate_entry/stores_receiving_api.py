@@ -1556,8 +1556,10 @@ def pr_on_cancel_clear_token(doc, method=None):
 		"TS Token", token_name,
 		["status", "ts_pre_grn_exit_approved", "non_rm_exit_approved"],
 		as_dict=True, ignore=True)
+	# v2.85.22: inside Cascade Delete an exited truck always stays exited.
 	if (tok_state and tok_state.status in _EXITED_TOKEN_STATUSES
-			and (cint(tok_state.ts_pre_grn_exit_approved)
+			and (frappe.flags.cascade_delete_mode
+				or cint(tok_state.ts_pre_grn_exit_approved)
 				or cint(tok_state.non_rm_exit_approved)
 				or frappe.db.exists("TS Weighbridge Log", {"token_number": token_name, "tare_weight": [">", 0]}))):
 		frappe.db.set_value("TS Token", token_name, {
@@ -1584,7 +1586,10 @@ def pr_on_cancel_clear_token(doc, method=None):
 
 
 def pr_after_delete_clear_token(doc, method=None):
-	"""When a draft PR is deleted, clear the token reference so it reappears in dashboard."""
+	"""When a draft PR is deleted, clear the token reference so it reappears in dashboard.
+
+	Runs on on_trash (before Frappe's link check); a failed delete rolls this back.
+	"""
 	token_name = doc.get("ts_token")
 	if not token_name:
 		return

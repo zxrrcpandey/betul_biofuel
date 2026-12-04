@@ -89,6 +89,8 @@ def build_chain_snapshot(token_name: str) -> dict:
 		 "owner", "creation", "modified"],
 		as_dict=True,
 	)
+	if chain["token_record"]:
+		chain["token_record"]["exit_keeps_status"] = 1 if _exit_keeps_status(token_name) else 0
 
 	chain["gate_entries"] = frappe.db.sql(
 		"SELECT name, docstatus, status FROM `tabTS Gate Entry` WHERE token_number=%s",
@@ -272,6 +274,18 @@ _STOCK_OUT_STATUSES = ("SI Linked", "Gross Recorded", "Tare Recorded",
                        "Loading Done", "Dispatch Ready")
 _PRE_CHAIN_STATUSES = ("Token Generated", "PO Linked", "G1 Entered", "G2 Entered")
 
+# v2.85.22 — an exited truck may lose its PI / PR by a partial cut: the token
+# keeps its exit status and a PR cut clears only the GRN link.
+_EXIT_KEEP_CUTS = ("Purchase Invoice", "Purchase Receipt")
+
+
+def _exit_keeps_status(token_name: str) -> bool:
+	status = frappe.db.get_value("TS Token", token_name, "status")
+	if status not in _POST_EXIT_STATUSES:
+		return False
+	return bool(frappe.db.exists("Purchase Receipt", {"ts_token": token_name})
+	            or frappe.db.exists("Purchase Invoice", {"ts_token": token_name}))
+
 
 def _cut_index(cut_point: str | None) -> int:
 	"""Index in _DELETION_STEPS up to which deletion runs. None -> full (5)."""
@@ -313,7 +327,11 @@ def _validate_partial_cut_feasibility(token_name: str, cut_point: str) -> dict:
 			"wait until the chain progresses."
 		)}
 
-	# Post-exit — semantically unsound to revert.
+	# Post-exit — semantically unsound to revert, except a PI / PR cut on a
+	# released-or-weighed truck, which keeps the exit status.
+	if (current in _POST_EXIT_STATUSES and cut_point in _EXIT_KEEP_CUTS
+			and _exit_keeps_status(token_name)):
+		return {"ok": True, "current_status": current, "projected_new_status": current}
 	if current in _POST_EXIT_STATUSES:
 		return {"ok": False, "error": (
 			f"Token {token_name} is at '{current}' (vehicle has left the plant). "
@@ -596,7 +614,8 @@ def execute_cascade(
 		# Entry"); RESET status for a partial cut. `is_partial` was set at the
 		# top using `_FULL_CHAIN_CUT_POINTS` (v2.11.2 — engine wins on GE cut).
 		if is_partial:
-			res = _reset_token_status(token_name, cut_point, log_name)
+			res = _reset_token_status(token_name, cut_point, log_name,
+			                          pre_status=feas["current_status"])
 			steps.append({"step": "TOK", **res})
 			if not res["success"]:
 				return _abort(steps, "TOK", lesson_275_used)
@@ -829,7 +848,39 @@ def _abort(steps: list[dict], step_name: str, lesson_275_used: bool) -> dict:
 	}
 
 
-def _reset_token_status(token_name: str, cut_point: str, log_name: str) -> dict:
+def _clear_grn_link_keep_exit(token_name: str, cut_point: str, current: str, log_name: str) -> dict:
+	"""Exited truck, PI / PR cut: keep the exit status; a PR cut clears the GRN link."""
+	survivor = _detect_deepest_surviving_doc(token_name)
+	bad = ("Purchase Invoice",) if cut_point == "Purchase Invoice" else ("Purchase Invoice", "Purchase Receipt")
+	if survivor in bad:
+		return {
+			"step": "TOK", "action": "status-reset-failed", "name": token_name, "success": False,
+			"error": f"Survivor cross-check failed: '{survivor}' still exists after cut '{cut_point}'.",
+		}
+	updates = {"status": current}
+	if cut_point == "Purchase Receipt":
+		updates.update({"purchase_receipt": "", "grn_time": None})
+	frappe.db.set_value("TS Token", token_name, updates, update_modified=False)
+	try:
+		frappe.get_doc("TS Token", token_name).add_comment(
+			"Comment",
+			text=(f"[PARTIAL CASCADE] Status kept {current!r} (vehicle already exited) "
+			      f"after cut-point {cut_point!r} deletion (cascade log {log_name}; "
+			      f"deepest survivor: {survivor})."),
+		)
+	except Exception:
+		pass
+	frappe.db.commit()
+	return {
+		"step": "TOK", "action": "status-reset", "name": token_name,
+		"prev_status": current, "new_status": current,
+		"deepest_survivor": survivor, "cleared_fields": list(updates),
+		"success": True,
+	}
+
+
+def _reset_token_status(token_name: str, cut_point: str, log_name: str,
+                        pre_status: str | None = None) -> dict:
 	"""Partial cascade — the Token is KEPT; reset its status using the
 	v2.11.2 derive-from-deepest-surviving-doc algorithm (Lesson 278).
 
@@ -858,6 +909,10 @@ def _reset_token_status(token_name: str, cut_point: str, log_name: str) -> dict:
 			        "success": True, "name": token_name}
 
 		current = frappe.db.get_value("TS Token", token_name, "status")
+		# Exited truck, PI / PR cut (validated before any delete): a GRN cancel
+		# may have moved the status back, so restore the status from before the cut.
+		if pre_status in _POST_EXIT_STATUSES and cut_point in _EXIT_KEEP_CUTS:
+			return _clear_grn_link_keep_exit(token_name, cut_point, pre_status, log_name)
 		expected = _CD_PARTIAL_MATRIX.get((current, cut_point))
 		if expected is None:
 			# Should not happen — _validate_partial_cut_feasibility already

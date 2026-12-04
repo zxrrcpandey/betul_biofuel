@@ -414,7 +414,11 @@ function _render_preview(chain, token_name) {
 			tokenLine = "<strong style='color:#dc2626'>Token will be DELETED.</strong>";
 		} else {
 			const projected = (_CD_PARTIAL_MATRIX_JS[cur] || {})[cut];
-			if (projected) {
+			const exitKeep = t.exit_keeps_status && ["Purchase Invoice", "Purchase Receipt"].includes(cut);
+			if (exitKeep) {
+				tokenLine = `Token will be <strong>KEPT</strong> at <code>${frappe.utils.escape_html(cur)}</code> (vehicle already exited)`
+					+ (cut === "Purchase Receipt" ? "; only its GRN link is cleared." : ".");
+			} else if (projected) {
 				tokenLine = `Token will be <strong>KEPT</strong>, status reset <code>${frappe.utils.escape_html(cur)}</code> → <code>${frappe.utils.escape_html(projected)}</code>.`;
 			} else {
 				tokenLine = `Token will be <strong>KEPT</strong>, status reset is <strong style='color:#dc2626'>NOT in the allowlist for this combination</strong>.`;
