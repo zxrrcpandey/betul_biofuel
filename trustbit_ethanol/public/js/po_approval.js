@@ -349,7 +349,19 @@ function _render_stepper(frm, ctx) {
 	}
 }
 
+// 5 Dec 2026 — the route as a line of names, and the rule that decided it
+function _route_line(route, note) {
+	const esc = frappe.utils.escape_html;
+	const names = (route || []).map((r) => `<b>${esc(r)}</b>`).join(" → ");
+	return names + (note ? `<div style="margin-top:2px;opacity:0.85">${esc(note)}</div>` : "");
+}
+
 function _render_amount_info(frm, ctx) {
+	const pv = ctx.route_preview;
+	if (pv && pv.route && pv.route.length && ["", "Draft", "Not Submitted", "Revised"].includes(ctx.status || "")) {
+		_show_ts_po_banner(frm, "info", `${__("Route if sent now")}: ${_route_line(pv.route, pv.note)}`, "#eff6ff", "#3b82f6");
+		return;
+	}
 	if (!ctx.status || ctx.status === "Draft" || ctx.status === "") return;
 
 	const amount = format_currency(ctx.po_amount);
@@ -360,6 +372,9 @@ function _render_amount_info(frm, ctx) {
 	}
 	if (ctx.total_steps) {
 		info += ` | ${ctx.total_steps} step${ctx.total_steps > 1 ? 's' : ''}`;
+	}
+	if (ctx.route_note) {
+		info += `<div style="margin-top:2px;opacity:0.85">${frappe.utils.escape_html(ctx.route_note)}</div>`;
 	}
 
 	_show_ts_po_banner(frm, "info", info, "#eff6ff", "#3b82f6");
@@ -378,8 +393,9 @@ function _render_buttons(frm, ctx) {
 				freeze_message: __("Checking..."),
 				callback(r) {
 					const target = r.message?.target_label || "Approver";
+					const full = r.message?.route ? `<div style="margin-top:8px">${__("Route")}: ${_route_line(r.message.route, r.message.note)}</div>` : "";
 					frappe.confirm(
-						__("Submit this PO for approval? It will be sent to <b>{0}</b>.", [target]),
+						__("Submit this PO for approval? It will be sent to <b>{0}</b>.", [frappe.utils.escape_html(target)]) + full,
 						() => _call_action(frm, "submit_for_approval", { doctype: "Purchase Order", docname: frm.doc.name })
 					);
 				},

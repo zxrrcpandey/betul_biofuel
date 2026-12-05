@@ -37,13 +37,15 @@ ALLOWED_ROLES = ("MD",)  # user's decision 14 Nov 2026: MD only, no System Manag
 # Role label of an account: the first of these it holds, else "Other" (spec 3.6).
 ROLE_ORDER = ("MD", "CEO", "AVP", "Purchase Manager", "Grain Purchase Manager", "Purchase User")
 RULE_DT = "TS PO Approval Rule"  # the live approval limits (TS Approval Limit is the unread v1.0 table)
-NUMS = ("conversion_rate", "grand_total", "base_grand_total", "base_net_total", "per_received", "amount_at_submission")
+NUMS = ("conversion_rate", "grand_total", "base_grand_total", "base_net_total", "per_received", "amount_at_submission",
+	"md_line_used")
 PO_COLS = """po.name, po.company, po.supplier, IFNULL(po.ts_purchase_category, '') AS category, po.currency,
 	po.conversion_rate, po.grand_total, po.base_grand_total, po.base_net_total, po.creation, po.transaction_date,
 	po.docstatus, po.status, po.ts_approval_status AS approval_status, po.per_received,
 	po.ts_approval_rule AS approval_rule, IF(IFNULL(po.ts_submitted_by, '') = '', po.owner, po.ts_submitted_by) AS submitted_by,
 	po.ts_self_skip_impossible AS self_skip_impossible, po.ts_amount_at_submission AS amount_at_submission,
-	po.ts_approved_date AS approved_date"""
+	po.ts_approved_date AS approved_date, IFNULL(po.ts_route_basis, '') AS route_basis, po.ts_md_line_used AS md_line_used,
+	IFNULL(po.cost_center, '') AS cost_center"""
 # submitted, or still in approval (a group can be seen before its last order is approved)
 LIVE = """(po.docstatus = 1 OR (po.docstatus = 0 AND (po.ts_approval_status LIKE %(pending)s
 	OR po.ts_approval_status LIKE %(awaiting)s))) AND IFNULL(po.ts_approval_status, '') != 'Rejected'"""
@@ -121,25 +123,32 @@ def _json(text):
 	return out if isinstance(out, dict) else None
 
 
-def _history():
+def _history(cc_way=0):
 	"""Today's rule table, its change record and its deleted rules; the rules rebuild the limits of any day from
-	them (rules.history). Version and Deleted Document: raw SQL, this one doctype only (see the module note)."""
+	them (rules.history). Version and Deleted Document: raw SQL, this one doctype only (see the module note).
+	5 Dec 2026: the rules of the Cost Center way (cc_way=1) are rebuilt apart: they never set a category's MD line."""
 	now = {}
 	for r in frappe.db.sql("""SELECT r.name, r.purchase_category, r.min_amount, r.max_amount, r.is_active, r.creation,
 			r.owner, s.name AS step, s.step_order, s.role
 		FROM `tabTS PO Approval Rule` r LEFT JOIN `tabTS PO Approval Step` s
 			ON s.parent = r.name AND s.parenttype = 'TS PO Approval Rule'
-		ORDER BY r.name, s.step_order""", as_dict=True):
+		WHERE IFNULL(r.for_cost_center_way, 0) = %s
+		ORDER BY r.name, s.step_order""", cc_way, as_dict=True):
 		x = now.setdefault(r.name, {"cat": r.purchase_category, "low": flt(r.min_amount), "high": flt(r.max_amount),
 			"on": cint(r.is_active), "creation": get_datetime(r.creation), "owner": r.owner, "steps": []})
 		if r.step_order is not None:
 			x["steps"].append({"name": r.step, "step_order": cint(r.step_order), "role": r.role})
-	versions = [{"docname": v.docname, "at": get_datetime(v.creation), "by": v.owner, "data": _json(v.data)}
-		for v in frappe.db.sql("SELECT docname, data, creation, owner FROM `tabVersion` WHERE ref_doctype = %s ORDER BY creation",
-			RULE_DT, as_dict=True)]
-	deleted = [{"name": d.deleted_name, "at": get_datetime(d.creation), "by": d.owner, "doc": _json(d.data)}
+	gone = [{"name": d.deleted_name, "at": get_datetime(d.creation), "by": d.owner, "doc": _json(d.data)}
 		for d in frappe.db.sql("""SELECT deleted_name, data, creation, owner FROM `tabDeleted Document`
 			WHERE deleted_doctype = %s ORDER BY creation""", RULE_DT, as_dict=True)]
+	is_cc = lambda d: bool(cint((d["doc"] or {}).get("for_cost_center_way")))  # noqa: E731
+	# a rule's way is fixed (set_only_once): today's rules and the deleted ones say which way each name belongs to
+	mine = set(frappe.get_all(RULE_DT, filters={"for_cost_center_way": 1}, pluck="name")) | {
+		d["name"] for d in gone if is_cc(d)}
+	versions = [{"docname": v.docname, "at": get_datetime(v.creation), "by": v.owner, "data": _json(v.data)}
+		for v in frappe.db.sql("SELECT docname, data, creation, owner FROM `tabVersion` WHERE ref_doctype = %s ORDER BY creation",
+			RULE_DT, as_dict=True) if (v.docname in mine) == bool(cc_way)]
+	deleted = [d for d in gone if is_cc(d) == bool(cc_way)]
 	return now, rules.history(now, versions, deleted)
 
 
@@ -178,11 +187,16 @@ def load(filters=None):
 		# a group can start 7 days before from_date and its facts look 8 weeks further back; R32: 90 days and the FY
 		start=min(add_days(from_date, -63), add_days(to_date, -90), fy))
 	table, hist = _history()
+	cc_table, cc_hist = _history(1)  # Cost Center way: each order carries its own MD line (ts_md_line_used)
 	lines = rules.lines_of(table.values())  # today's; each order is measured on hist["lines"], at its own time
-	rule_steps = {name: [{"step_order": s["step_order"], "role": s["role"]} for s in x["steps"]] for name, x in table.items()}
+	rule_steps = {name: [{"step_order": s["step_order"], "role": s["role"]} for s in x["steps"]]
+		for name, x in list(table.items()) + list(cc_table.items())}
+	rule_hist = dict(hist["rules"], **cc_hist["rules"])
 	found = _pos([LIVE, "po.creation >= %(start)s", "po.creation < %(end)s"], p)
 	found += _pos(["po.docstatus = 1", RECEIVED_IN_WINDOW], p)
 	md_lines = [e["line"] for h in hist["lines"].values() for e in h["md"] if e["line"] is not None]
+	if cc_hist["rules"]:
+		md_lines.append(0.0)  # a cost centre line can be anything down to 0
 	if md_lines:  # R44: open, nothing received, at or over the lowest line there ever was, approved over 60 days ago
 		p.update(closed=("Closed", "Completed", "Cancelled", "Delivered"), min_md=min(md_lines), aged=add_days(now, -60))
 		old = _pos(["po.docstatus = 1", "po.status NOT IN %(closed)s", "IFNULL(po.per_received, 0) = 0",
@@ -207,9 +221,9 @@ def load(filters=None):
 		o.creation, o.category = get_datetime(o.creation), o.category or default_cat
 		# the rule's steps and the MD line as they stood when the order was last sent for approval
 		o.routed_at, o.routed_amount = rules.routed(o, lg)
-		state = rules.state_at(hist["rules"], o.approval_rule, o.routed_at)
+		state = rules.state_at(rule_hist, o.approval_rule, o.routed_at)
 		steps = o.steps = state["steps"] if state else None
-		o.md_line = rules.line_at(hist["lines"], o.category, "md", o.routed_at)
+		o.md_line = flt(o.md_line_used) if o.route_basis else rules.line_at(hist["lines"], o.category, "md", o.routed_at)
 		step_role = {s["step_order"]: s["role"] for s in steps or []}
 		ok = [x for x in lg if x.action in ("Approved", "Final Approved")]
 		# the step decides, not the person (some logins hold both CEO and MD); no rule: the logged role
@@ -269,7 +283,8 @@ def load(filters=None):
 		"items": items, "mr_items": mr_items, "logs": logs, "rule_steps": rule_steps, "receipts": receipts,
 		"gate_first": gate_first, "allowance_edits": edits, "allowance_now": allowance_now,
 		"stock_allowance": flt(frappe.db.get_single_value("Stock Settings", "over_delivery_receipt_allowance")),
-		"item_receipts": item_receipts, "line_history": hist["lines"], "rule_history": hist["rules"],
+		"item_receipts": item_receipts, "line_history": hist["lines"], "rule_history": rule_hist,
+		"cc_line_history": cc_hist["lines"],
 		"history_gaps": hist["gaps"],
 		"change_roles": _change_roles(e.get("by") for h in hist["lines"].values() for k in h.values() for e in k)}
 

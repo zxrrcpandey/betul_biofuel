@@ -8,6 +8,21 @@ class TSPOApprovalRule(Document):
 		self._validate_steps()
 		self._validate_amount_range()
 		self._validate_final_approve()
+		self._validate_cost_center_way()
+
+	def _validate_cost_center_way(self):
+		"""5 Dec 2026 — a Cost Center way rule can never skip the MD by mistake:
+		ticked "MD needed" ends with the MD; not ticked has no MD step."""
+		if not self.for_cost_center_way:
+			if self.md_needed:
+				self.md_needed = 0
+			return
+		steps = sorted(self.approval_steps or [], key=lambda s: s.step_order)
+		has_md = any(s.role == "MD" for s in steps)
+		if self.md_needed and not (steps and steps[-1].role == "MD"):
+			frappe.throw("A rule used when the MD is needed must end with the MD step.")
+		if not self.md_needed and has_md:
+			frappe.throw("A rule used when the MD is not needed cannot have an MD step.")
 
 	def _validate_steps(self):
 		"""Ensure steps are ordered and have unique step_order."""

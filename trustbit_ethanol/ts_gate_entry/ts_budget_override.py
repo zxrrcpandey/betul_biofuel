@@ -82,13 +82,9 @@ def _step1_role_for(source_doc):
     """
     try:
         if source_doc.doctype == "Purchase Order":
-            from trustbit_ethanol.ts_gate_entry.ts_po_approval import (
-                _resolve_po_category,
-                _find_po_approval_rule,
-            )
+            from trustbit_ethanol.ts_gate_entry.ts_po_approval import _route_po
 
-            category = _resolve_po_category(source_doc)
-            rule = _find_po_approval_rule(category, flt(source_doc.grand_total)) if category else None
+            rule = _route_po(source_doc)["rule"]  # 5 Dec 2026 — follows the approval switch
             if not rule:
                 return None, None
             rule_doc = frappe.get_doc("TS PO Approval Rule", rule)

@@ -13,6 +13,8 @@
   "column_break_2",
   "priority",
   "is_active",
+  "for_cost_center_way",
+  "md_needed",
   "steps_section",
   "approval_steps"
  ],
@@ -72,6 +74,25 @@
    "default": "1"
   },
   {
+   "fieldname": "for_cost_center_way",
+   "fieldtype": "Check",
+   "label": "Cost Center way route",
+   "default": "0",
+   "set_only_once": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Used only when TS Settings 'PO approval is decided by' = Cost Center. Cannot be changed after saving."
+  },
+  {
+   "fieldname": "md_needed",
+   "fieldtype": "Check",
+   "label": "Use when the MD is needed",
+   "default": "0",
+   "depends_on": "eval:doc.for_cost_center_way",
+   "in_list_view": 1,
+   "description": "Ticked: the PO amount is at or over its Cost Center's line, so the last step must be MD. Not ticked: no MD step."
+  },
+  {
    "fieldname": "steps_section",
    "fieldtype": "Section Break",
    "label": "Approval Steps"
@@ -86,7 +107,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-03-17 00:00:00",
+ "modified": "2026-12-05 05:44:00",
  "modified_by": "Administrator",
  "module": "TS Gate Entry",
  "name": "TS PO Approval Rule",

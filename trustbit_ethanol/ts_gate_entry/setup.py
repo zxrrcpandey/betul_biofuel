@@ -1087,6 +1087,22 @@ def create_custom_fields():
 		},
 	]
 
+	# 5 Dec 2026 — PO approval by Cost Center: the switch (no default: a Singles
+	# default would overwrite the stored value on migrate) + two routing stamps
+	custom_fields["Purchase Order"].extend([
+		{"fieldname": "ts_route_basis", "fieldtype": "Select", "label": "Route Decided By",
+			"options": "\nCost Center\nCost Center (no line)", "insert_after": "ts_can_send_to_md",
+			"read_only": 1, "hidden": 1, "no_copy": 1},
+		{"fieldname": "ts_md_line_used", "fieldtype": "Currency", "label": "MD Line Used",
+			"insert_after": "ts_route_basis", "read_only": 1, "hidden": 1, "no_copy": 1},
+	])
+	custom_fields["TS Settings"] = [
+		{"fieldname": "ts_po_approval_basis", "fieldtype": "Select", "label": "PO approval is decided by",
+			"options": "\nPurchase Category\nCost Center", "insert_after": "enable_po_approval", "permlevel": 1,
+			"description": "Purchase Category (or blank): Purchase Category + Amount rules. "
+				"Cost Center: the MD approves from the PO Cost Center's line in TS PO Cost Center Limit."},
+	]
+
 	_create_custom_fields(custom_fields)
 	_align_po_type_with_name()
 	_seed_vehicle_origin_fields()

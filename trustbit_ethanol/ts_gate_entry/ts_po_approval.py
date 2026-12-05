@@ -119,15 +119,9 @@ def get_submit_target(doctype, docname=None):
 
 	if doctype == "Purchase Order" and docname:
 		doc = frappe.get_doc("Purchase Order", docname)
-		category = _resolve_po_category(doc)
-		if category:
-			rule_name = _find_po_approval_rule(category, flt(doc.grand_total))
-			if rule_name:
-				rule = frappe.get_doc("TS PO Approval Rule", rule_name)
-				steps = sorted(rule.approval_steps, key=lambda s: s.step_order)
-				if steps:
-					target = _get_target_step_with_skip(steps, frappe.session.user)
-					return {"target_label": target.role_label or target.role}
+		preview = _po_route_preview(doc, quiet=False)  # errors surface, as before
+		if preview:
+			return {"target_label": preview["route"][0], "route": preview["route"], "note": preview["note"]}
 		return {"target_label": "CEO"}
 
 	return {"target_label": "Approver"}
@@ -338,15 +332,16 @@ def resubmit_document(doctype, docname, mode="restart"):
 		frappe.throw(_("Only revised POs can be resubmitted"))
 
 	_validate_resubmit_permission(doc)
+	_cc_route_checks(doc)  # 5 Dec 2026 — before the budget divert
 
 	# v2.72.0 — a resubmitted PO re-enters the budget gate, like _resubmit_mr: the
 	# amount may have changed during revision (approver Revise or creator Callback)
 	if _maybe_divert_po_for_budget(doc, from_state="Revised"):
 		return {"status": "resubmitted", "next_state": "Pending Budget Override"}
 
-	# Re-resolve category and rule (amount may have changed)
-	category = _resolve_po_category(doc)
-	rule_name = _find_po_approval_rule(category, flt(doc.grand_total))
+	# Re-resolve category and rule (amount, cost centre or switch may have changed)
+	route = _route_po(doc)
+	category, rule_name = route["category"], route["rule"]
 	rule = frappe.get_doc("TS PO Approval Rule", rule_name)
 	steps = sorted(rule.approval_steps, key=lambda s: s.step_order)
 
@@ -368,6 +363,8 @@ def resubmit_document(doctype, docname, mode="restart"):
 		"ts_amount_at_submission": flt(doc.grand_total),
 		# v2.72.0 — recompute (was left stale from the first submit); same formula as first submit
 		"ts_self_skip_impossible": 1 if (target == steps[0] and target.role in frappe.get_roles(frappe.session.user) and len(steps) == 1) else 0,
+		"ts_route_basis": route["basis"],
+		"ts_md_line_used": route["line"],
 		"ts_resubmit_mode": f"Restarted from {target.role_label or target.role}",
 		"ts_last_action": f"Resubmitted on {now_datetime().strftime('%d %b %Y %H:%M')}",
 	}, update_modified=True)
@@ -964,6 +961,8 @@ def _submit_po_for_approval(doc):
 	# deviations now so the approver knows the PO doesn't match the approved MR.
 	_warn_if_po_differs_from_mr(doc)
 
+	_cc_route_checks(doc)  # 5 Dec 2026 — refused before a budget override is made
+
 	diverted = _maybe_divert_po_for_budget(doc)
 	if diverted:
 		return diverted
@@ -1085,9 +1084,9 @@ def _start_po_approval_chain(doc):
 	if status and status not in ("", "Draft", "Not Submitted"):
 		frappe.throw(_("This PO is already in the approval chain (status: {0})").format(status))
 
-	# Resolve category from PO items → Item Group → TS Purchase Category
-	category = _resolve_po_category(doc)
-	rule_name = _find_po_approval_rule(category, flt(doc.grand_total))
+	# Resolve category from PO items → Item Group → TS Purchase Category (+ Cost Center way)
+	route = _route_po(doc)
+	category, rule_name = route["category"], route["rule"]
 	rule = frappe.get_doc("TS PO Approval Rule", rule_name)
 	steps = sorted(rule.approval_steps, key=lambda s: s.step_order)
 
@@ -1113,6 +1112,8 @@ def _start_po_approval_chain(doc):
 		"ts_submitted_by": frappe.session.user,
 		"ts_self_skip_impossible": 1 if self_skip_impossible else 0,
 		"ts_amount_at_submission": flt(doc.grand_total),
+		"ts_route_basis": route["basis"],
+		"ts_md_line_used": route["line"],
 		"ts_last_action": f"Submitted for approval on {now_datetime().strftime('%d %b %Y %H:%M')}",
 	}, update_modified=True)
 
@@ -1680,7 +1681,7 @@ def _resubmit_mr(doc):
 #  CATEGORY & RULE ROUTING (PO)
 # ═══════════════════════════════════════════════════════════════════════
 
-def _resolve_po_category(doc):
+def _resolve_po_category(doc, md=None, amount=None):
 	"""Auto-detect TS Purchase Category from PO items → Item Group mapping."""
 	item_codes = [item.item_code for item in (doc.get("items") or []) if item.item_code]
 	item_groups = set()
@@ -1720,16 +1721,16 @@ def _resolve_po_category(doc):
 		return categories.pop()
 
 	# Mixed categories — pick the one with the strictest (most steps) rule
-	return _pick_strictest_category(categories, flt(doc.grand_total))
+	return _pick_strictest_category(categories, flt(doc.grand_total) if amount is None else amount, md=md)
 
 
-def _pick_strictest_category(categories, amount):
+def _pick_strictest_category(categories, amount, md=None):
 	"""Pick the category requiring the most approval steps for this amount."""
 	max_steps = 0
 	strictest = None
 
 	for cat in categories:
-		rule_name = _find_po_approval_rule(cat, amount)
+		rule_name = _find_po_approval_rule(cat, amount, md=md)
 		if rule_name:
 			step_count = frappe.db.count("TS PO Approval Step",
 				filters={"parent": rule_name})
@@ -1740,23 +1741,125 @@ def _pick_strictest_category(categories, amount):
 	return strictest or list(categories)[0]
 
 
-def _find_po_approval_rule(category, amount):
-	"""Find the matching TS PO Approval Rule for this category + amount."""
+def _find_po_approval_rule(category, amount, md=None):
+	"""Find the matching TS PO Approval Rule for this category + amount.
+
+	md=None: the Purchase Category way (rules of the Cost Center way are left out).
+	md=0/1: the Cost Center way — its rules only, the one whose "MD needed" tick
+	equals md; with no rule without the MD the PO takes the one with the MD.
+	"""
+	cc_way = md is not None
 	rules = frappe.get_all("TS PO Approval Rule",
-		filters={"purchase_category": category, "is_active": 1},
-		fields=["name", "min_amount", "max_amount", "priority"],
+		filters={"purchase_category": category, "is_active": 1, "for_cost_center_way": 1 if cc_way else 0},
+		fields=["name", "min_amount", "max_amount", "priority", "md_needed"],
 		order_by="priority asc")
 
-	for rule in rules:
-		min_amt = flt(rule.min_amount)
-		max_amt = flt(rule.max_amount)
-		if amount >= min_amt and (max_amt == 0 or amount <= max_amt):
-			return rule.name
+	fits = [r for r in rules if amount >= flt(r.min_amount)
+		and (flt(r.max_amount) == 0 or amount <= flt(r.max_amount))]
+	if cc_way:
+		fits = [r for r in fits if cint(r.md_needed) == md] or [r for r in fits if cint(r.md_needed)]
+	if fits:
+		return fits[0].name
 
 	frappe.throw(_(
 		"No approval rule configured for category '{0}' at amount {1}. "
 		"Please configure TS PO Approval Rule."
 	).format(category, frappe.format_value(amount, {"fieldtype": "Currency"})))
+
+
+# ── 5 Dec 2026: PO approval by Cost Center + amount (second way, one switch) ──
+_CC_LIMIT_DT = "TS PO Cost Center Limit"
+
+
+def _po_route_by_cost_center():
+	"""The switch TS Settings.ts_po_approval_basis. Only the exact value
+	"Cost Center" turns the Cost Center way on; blank, any other value or a
+	read error = the Purchase Category way (read from tabSingles, as _rgp_routing_enabled)."""
+	try:
+		val = frappe.db.sql(
+			"""SELECT value FROM `tabSingles`
+			   WHERE doctype = 'TS Settings' AND field = 'ts_po_approval_basis' LIMIT 1"""
+		)
+		return bool(val) and (val[0][0] or "") == "Cost Center"
+	except Exception:
+		frappe.clear_messages()
+		return False
+
+
+def _cc_route_checks(doc):
+	"""Cost Center way only: the PO needs a header Cost Center, and a PO made
+	from Material Requests must carry the Cost Center of those requests."""
+	if not _po_route_by_cost_center():
+		return
+	if not doc.get("cost_center"):
+		frappe.throw(_("Cost Center is required: it decides when the MD must approve this PO."))
+	rows = [str(r.idx) for r in (doc.get("items") or []) if r.get("cost_center") and r.cost_center != doc.cost_center]
+	if rows:
+		frappe.throw(_("Every item row must carry the PO's Cost Center {0}. Change the Cost Center of row(s) {1}.").format(
+			doc.cost_center, ", ".join(rows)))
+	wrong = []
+	for mr in sorted({r.material_request for r in (doc.get("items") or []) if r.get("material_request")}):
+		mr_cc = frappe.db.get_value("Material Request", mr, "cost_center") or frappe.db.get_value(
+			"Material Request Item", {"parent": mr, "cost_center": ["is", "set"]}, "cost_center")
+		if mr_cc != doc.cost_center:
+			wrong.append(mr)
+	if wrong:
+		frappe.throw(_("This PO must carry the Cost Center of its Material Request. "
+			"Set the Cost Center of {0} on the PO.").format(", ".join(wrong)))
+
+
+def _route_po(doc):
+	"""The one routing helper: {"category", "rule", "basis", "line"}.
+	basis/line are written on the PO as ts_route_basis / ts_md_line_used."""
+	if not _po_route_by_cost_center():
+		category = _resolve_po_category(doc)
+		return {"category": category, "rule": _find_po_approval_rule(category, flt(doc.grand_total)),
+			"basis": "", "line": 0}
+	amount = flt(doc.get("base_grand_total")) or flt(doc.grand_total)  # rupees
+	line = None
+	if doc.get("cost_center"):
+		line = frappe.db.get_value(_CC_LIMIT_DT,
+			{"cost_center": doc.cost_center, "is_active": 1}, "md_approval_from")
+	md = 1 if line is None or amount >= flt(line) else 0
+	category = _resolve_po_category(doc, md=md, amount=amount)
+	return {"category": category, "rule": _find_po_approval_rule(category, amount, md=md),
+		"basis": "Cost Center" if line is not None else "Cost Center (no line)", "line": flt(line)}
+
+
+def _po_route_preview(doc, quiet=True):
+	"""Route the PO would take if sent now, for this user (after self-skip):
+	{"route": [labels], "note"} or None. quiet: never raises, leaves no message."""
+	try:
+		r = _route_po(doc)
+		steps = sorted(frappe.get_doc("TS PO Approval Rule", r["rule"]).approval_steps,
+			key=lambda s: s.step_order)
+		target = _get_target_step_with_skip(steps, frappe.session.user)
+		return {"route": [s.role_label or s.role for s in steps if s.step_order >= target.step_order],
+			"note": _route_note(r["rule"], r["basis"], r["line"], doc.get("cost_center"))}
+	except Exception:
+		if not quiet:
+			raise
+		frappe.clear_messages()
+		return None
+
+
+def _route_note(rule_name, basis, line, cost_center):
+	"""The "Decided by ..." sentence shown on the PO form."""
+	def inr(v):
+		return frappe.utils.fmt_money(flt(v), 0, "INR")
+	if basis == "Cost Center (no line)":
+		return _("Decided by Cost Center: {0} has no limit, so every PO goes to the MD.").format(cost_center or "-")
+	if basis == "Cost Center":
+		if not flt(line):
+			return _("Decided by Cost Center: {0} sends every PO to the MD.").format(cost_center)
+		return _("Decided by Cost Center: {0} needs the MD from {1}.").format(cost_center, inr(line))
+	r = frappe.db.get_value("TS PO Approval Rule", rule_name,
+		["purchase_category", "min_amount", "max_amount"], as_dict=True) if rule_name else None
+	if not r:
+		return ""
+	band = (_("{0} to {1}").format(inr(r.min_amount), inr(r.max_amount)) if flt(r.max_amount)
+		else _("from {0}").format(inr(r.min_amount)))
+	return _("Decided by Purchase Category: {0}, {1}.").format(r.purchase_category, band)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -2464,6 +2567,12 @@ def _get_po_approval_context(doc, settings):
 				"can_reject", "can_resubmit", "can_callback"):
 			ctx[_k] = False
 
+	# 5 Dec 2026 — "Decided by ..." (routed PO) / route if sent now (draft or revised PO)
+	ctx["route_note"] = (_route_note(doc.ts_approval_rule, doc.get("ts_route_basis"),
+		doc.get("ts_md_line_used"), doc.get("cost_center")) if rule and status != "Revised" else "")
+	ctx["route_preview"] = (_po_route_preview(doc) if doc.docstatus == 0 and not doc.is_new()
+		and status in ("", "Draft", "Not Submitted", "Revised") else None)
+
 	return ctx
 
 
@@ -2777,6 +2886,8 @@ def po_on_amend(doc, method):
 	doc.ts_total_steps = 0
 	doc.ts_can_send_to_md = 0
 	doc.ts_self_skip_impossible = 0
+	doc.ts_route_basis = ""  # 5 Dec 2026
+	doc.ts_md_line_used = 0
 	# v2.28 — PREFIXED names (the MR amend-clear used unprefixed names and silently no-ops)
 	doc.ts_po_on_hold = 0
 	doc.ts_po_hold_reason = ""
@@ -2801,6 +2912,9 @@ _PO_GATE_FIELDS = (
 	"ts_po_on_hold",
 	"ts_po_hold_reason",
 	"ts_po_held_by",
+	# 5 Dec 2026 — which way routed the PO, and the Cost Center line it used
+	"ts_route_basis",
+	"ts_md_line_used",
 )
 
 _MR_GATE_FIELDS = (
@@ -2999,6 +3113,8 @@ def po_before_save(doc, method):
 		doc.ts_po_on_hold = 0
 		doc.ts_po_hold_reason = ""
 		doc.ts_po_held_by = ""
+		doc.ts_route_basis = ""  # 5 Dec 2026 — same reason
+		doc.ts_md_line_used = 0
 		_check_duplicate_po_from_mr(doc)
 
 	# ── Copy project from MR to PO ──
@@ -3022,6 +3138,15 @@ def po_before_save(doc, method):
 	# ── Gate-field tamper guard (Security #14) ──
 	# CEO + MD do NOT bypass this — control-plane fields stay protected.
 	_block_gate_field_tampering(doc, _PO_GATE_FIELDS)
+
+	# 5 Dec 2026 — the Cost Center decides when the MD approves: frozen while the
+	# PO waits for approval (CEO + MD included; Administrator only for repairs)
+	if (not doc.is_new() and frappe.session.user != "Administrator"
+			and (doc.ts_approval_status or "").startswith(("Pending", "Awaiting"))
+			and doc.has_value_changed("cost_center")
+			and (doc.get("ts_route_basis") or _po_route_by_cost_center())):
+		frappe.throw(_("Cost Center cannot be changed while this PO waits for approval. "
+			"Ask the approver to revise the PO first."))
 
 	# ── Executive (CEO + MD) override (v2.8.12) ──
 	# Allow full business-field edit on Draft + in-approval docs. Capture
@@ -3357,8 +3482,8 @@ def _assign_route_and_first_step(doc):
 	)
 
 	if doc.doctype == "Purchase Order":
-		category = _resolve_po_category(doc)
-		rule_name = _find_po_approval_rule(category, flt(doc.grand_total))
+		route = _route_po(doc)
+		category, rule_name = route["category"], route["rule"]
 		rule = frappe.get_doc("TS PO Approval Rule", rule_name)
 		steps = sorted(rule.approval_steps, key=lambda s: s.step_order)
 		target = _get_target_step_with_skip(steps, originator)
@@ -3377,6 +3502,8 @@ def _assign_route_and_first_step(doc):
 			"ts_can_send_to_md": 0,
 			"ts_self_skip_impossible": 1 if self_skip_impossible else 0,
 			"ts_amount_at_submission": flt(doc.grand_total),
+			"ts_route_basis": route["basis"],
+			"ts_md_line_used": route["line"],
 			"ts_last_action": f"Resumed after budget override on {now_datetime().strftime('%d %b %Y %H:%M')}",
 		}, update_modified=True)
 		_log_approval_action(

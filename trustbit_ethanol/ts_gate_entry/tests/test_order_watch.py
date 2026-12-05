@@ -989,14 +989,14 @@ LEFT = (("User", "name"), ("Has Role", "parent"), ("Contact", "email_id"), ("Ver
 SP = "orderwatch_partb"
 TAG = os.urandom(3).hex()  # no earlier run's or real user's account has this name
 MD_LINE = """SELECT r.purchase_category AS cat, MIN(r.min_amount) AS line FROM `tabTS PO Approval Rule` r
-	WHERE r.is_active = 1 AND EXISTS (SELECT 1 FROM `tabTS PO Approval Step` s
+	WHERE r.is_active = 1 AND IFNULL(r.for_cost_center_way, 0) = 0 AND EXISTS (SELECT 1 FROM `tabTS PO Approval Step` s
 		WHERE s.parent = r.name AND s.parenttype = 'TS PO Approval Rule' AND s.role = 'MD')
 	GROUP BY r.purchase_category"""
 PM_LINE = """SELECT x.cat, x.line FROM (SELECT r.purchase_category AS cat, MIN(r.min_amount) AS line
-		FROM `tabTS PO Approval Rule` r WHERE r.is_active = 1 AND EXISTS (SELECT 1 FROM `tabTS PO Approval Step` s
+		FROM `tabTS PO Approval Rule` r WHERE r.is_active = 1 AND IFNULL(r.for_cost_center_way, 0) = 0 AND EXISTS (SELECT 1 FROM `tabTS PO Approval Step` s
 			WHERE s.parent = r.name AND s.parenttype = 'TS PO Approval Rule' AND s.role = %(pm)s)
 		GROUP BY r.purchase_category) x
-	WHERE EXISTS (SELECT 1 FROM `tabTS PO Approval Rule` r2 WHERE r2.is_active = 1 AND r2.purchase_category = x.cat
+	WHERE EXISTS (SELECT 1 FROM `tabTS PO Approval Rule` r2 WHERE r2.is_active = 1 AND IFNULL(r2.for_cost_center_way, 0) = 0 AND r2.purchase_category = x.cat
 		AND r2.min_amount < x.line AND NOT EXISTS (SELECT 1 FROM `tabTS PO Approval Step` s2
 			WHERE s2.parent = r2.name AND s2.parenttype = 'TS PO Approval Rule' AND s2.role = %(pm)s))"""
 MD_APPROVED = """SELECT po.name FROM `tabPurchase Order` po WHERE po.name IN %(n)s AND EXISTS (
@@ -1102,7 +1102,7 @@ def _roles_and_lines(check, ow):
 		f"{len(got)} of {len(orders)} loaded orders MD-approved; differ: {sorted(got ^ hand)[:5]}")
 	keys = {"today", "from_date", "to_date", "lines", "orders", "items", "mr_items", "logs", "rule_steps", "receipts",
 		"gate_first", "allowance_edits", "allowance_now", "stock_allowance", "item_receipts", "line_history", "rule_history",
-		"history_gaps", "change_roles"}
+		"history_gaps", "change_roles", "cc_line_history"}
 	check("B3 the loader gives exactly the contract keys", set(data) == keys, str(sorted(set(data) ^ keys)))
 
 
@@ -1123,7 +1123,7 @@ def _limits_by_date(check, ow):
 	late = early = bad = 0
 	for o in orders.values():
 		run = (hist.get(o["category"]) or {}).get("md") or []
-		if not run:
+		if not run or o.get("route_basis"):  # Cost Center way: it carries its own line (ts_md_line_used)
 			continue
 		last = run[-1]["from"]
 		if last is None or o["routed_at"] >= last:

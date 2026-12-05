@@ -350,12 +350,20 @@ class _Watch:
 				# sorting and the 7-day windows stay on the entry time; the route time only picks the limit
 				o["routed"], o["amt"] = routed(o, self.logs.get(o["name"]))
 				self.orders[o["name"]] = o
-		sent = defaultdict(list)
+		sent, cc_sent = defaultdict(list), defaultdict(list)
 		for o in self.orders.values():
-			sent[o.get("category")].append(o["routed"])
+			o["cc"] = bool(o.get("route_basis"))  # 5 Dec 2026: routed the Cost Center way
+			(cc_sent if o["cc"] else sent)[o.get("category")].append(o["routed"])
 		self.hist = {c: {k: _fold(run, sent[c]) for k, run in h.items()} for c, h in hist.items()}
+		cc_hist = self.cc_hist = {c: {k: _fold(run, cc_sent[c]) for k, run in h.items()}
+			for c, h in (data.get("cc_line_history") or {}).items()}
 		for o in self.orders.values():
-			o["e"] = {k: entry_at(self.hist, o.get("category"), k, o["routed"]) for k in ("md", "pm")}
+			if o["cc"]:  # its MD line is the one recorded on it; its review line comes from the Cost Center rules
+				line = _f(o.get("md_line_used"))
+				o["e"] = {"md": {"from": None, "line": line, "by": None, "seg": ("cc", line)},
+					"pm": entry_at(cc_hist, o.get("category"), "pm", o["routed"])}
+			else:
+				o["e"] = {k: entry_at(self.hist, o.get("category"), k, o["routed"]) for k in ("md", "pm")}
 		self.sorted = sorted(self.orders.values(), key=_key)
 		self.rows, self.by_mri, self.amt = defaultdict(list), defaultdict(list), {}
 		for r in data.get("items") or []:
@@ -378,11 +386,26 @@ class _Watch:
 	def seg(self, o, key="md"):
 		"""Which stretch of the limit's history the order falls in (its start): a group never mixes two."""
 		e = o["e"][key]
-		return e["from"] if e else None
+		return e.get("seg", e["from"]) if e else None
+
+	def grp(self, o, key="md"):
+		"""What a split group shares besides the supplier: the category, or for an order routed the Cost Center way
+		its cost centre (MD line) / its category on the Cost Center rules (review line)."""
+		if not o.get("cc"):
+			return o.get("category")
+		return _("Cost Center {0}").format(o.get("cost_center")) if key == "md" else _("{0}, Cost Center way").format(o.get("category"))
 
 	def used(self, o, key):
-		"""The limit an order was measured against, said in words; only where the category's limit ever changed."""
-		run, e = (self.hist.get(o.get("category")) or {}).get(key) or [], o["e"][key]
+		"""The limit an order was measured against, said in words; only where the category's limit ever changed.
+		An order routed the Cost Center way: always, naming its cost centre."""
+		if o.get("cc") and key == "md":
+			return _("MD line used: ₹{0}, the line of cost centre {1} when the order was sent for approval.").format(
+				_inr(o["e"]["md"]["line"]), o.get("cost_center")) if o.get("route_basis") == "Cost Center" else _(
+				"Cost centre {0} had no line when the order was sent for approval, so every order there needs the MD.").format(
+				o.get("cost_center") or _("(blank)"))
+		# a Cost Center way order's review line comes from the Cost Center rules' history (see __init__)
+		src = self.cc_hist if o.get("cc") else self.hist
+		run, e = (src.get(o.get("category")) or {}).get(key) or [], o["e"][key]
 		if len(run) < 2 or e is None or e["line"] is None:
 			return None
 		k = next(i for i, x in enumerate(run) if x is e)
@@ -527,7 +550,7 @@ class _Watch:
 		for o in self.small:
 			line = self.line(o, key)
 			if line and o["v"] < line:  # an order at or over the line is not a small order: it does not block a group
-				by[(o.get("supplier"), o.get("category"), self.seg(o, key))].append(o)
+				by[(o.get("supplier"), self.grp(o, key), self.seg(o, key))].append(o)
 		for k, orders in sorted(by.items(), key=lambda kv: str(kv[0])):
 			line = self.line(orders[0], key)
 			ok = lambda r: _sum(r) >= line  # noqa: E731
@@ -565,8 +588,8 @@ class _Watch:
 			line = self.line(o, key)
 			if line and o["v"] < line:
 				for mr in self.mrs(o):
-					one[(mr, o.get("supplier"), o.get("category"), self.seg(o, key))].append(o)
-					many[(mr, o.get("category"), self.seg(o, key))].append(o)
+					one[(mr, o.get("supplier"), self.grp(o, key), self.seg(o, key))].append(o)
+					many[(mr, self.grp(o, key), self.seg(o, key))].append(o)
 		for groups, several in ((one, False), (many, True)):
 			for k, orders in sorted(groups.items(), key=lambda kv: str(kv[0])):
 				mr, line = k[0], self.line(orders[0], key)
@@ -590,7 +613,7 @@ class _Watch:
 			if line and line / 4 <= o["v"] < line:
 				for code in self.amounts(o):
 					if code not in self.catch_all and self.share(o, code) >= 0.5:
-						by[(o.get("company"), code, o.get("category"), self.seg(o))].append(o)
+						by[(o.get("company"), code, self.grp(o), self.seg(o))].append(o)
 		for k, orders in sorted(by.items(), key=lambda kv: str(kv[0])):
 			code, line = k[1], self.line(orders[0])
 			for run in _windows(orders, WEEK, _at, lambda r: _sum(r) >= line and len(_suppliers(r)) >= 2):
@@ -829,7 +852,7 @@ class _Watch:
 		"""Where the record of the limits is not whole AND an order of the selected dates falls in it: plain
 		sentences, never a guess. Two signs: a stretch the change record does not cover, and an order whose
 		amount does not fit the rebuilt band of the rule it was given."""
-		out, mine = [], [o for o in self.sorted if _live(o) and self.in_window(o["at"])]
+		out, mine = [], [o for o in self.sorted if _live(o) and self.in_window(o["at"]) and not o["cc"]]
 		holes = defaultdict(list)
 		for g in self.data.get("history_gaps") or []:
 			holes[g.get("cat") or ""].append((_dt(g.get("from")), _dt(g.get("to"))))
@@ -878,7 +901,7 @@ class _Watch:
 	def limit_point(self, cat, run, k, j, raised):
 		old, e, back = run[k - 1]["line"], run[k], run[j] if j is not None else None
 		new, at, end = e["line"], e["from"], back["from"] if back else None
-		pool = [o for o in self.sorted if o.get("category") == cat and _live(o)]
+		pool = [o for o in self.sorted if o.get("category") == cat and _live(o) and not o["cc"]]
 		# between the two limits: at or over the old one, under the one of its own moment, and not seen by the MD
 		between = [o for o in pool if raised and not o.get("md_approved") and at <= o["routed"]
 			and (end is None or o["routed"] < end) and o["v"] >= old and (self.line(o) is None or o["v"] < self.line(o))]
@@ -959,7 +982,7 @@ class _Watch:
 			for mr in self.mrs(o):
 				entries[("request", mr)].append((o, sum(_f(r.get("base_net_amount")) for r in self.rows[o["name"]] if r.get("material_request") == mr)))
 			own, others = self.line(o), [l for c, l in mds.items() if c != o.get("category")]
-			if o["at"].date() >= d90 and own and others and min(others) <= o["v"] < own:  # Coal: its line is higher
+			if not o["cc"] and o["at"].date() >= d90 and own and others and min(others) <= o["v"] < own:  # Coal: its line is higher
 				marks[("supplier", o.get("supplier"))].append(_("{0} needs the MD only from {1}: {2} ({3})").format(
 					o.get("category"), _inr(own), o["name"], _inr(o["v"])))
 		for (kind, mr), rows in entries.items():
