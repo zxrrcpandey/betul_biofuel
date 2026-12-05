@@ -356,12 +356,36 @@ def main():
 				hook_as(users["exec"], lambda d: setattr(d, "cost_center", other)))
 		check("cost centre change while pending allowed (Administrator)",
 			not hook_as("Administrator", lambda d: setattr(d, "cost_center", other)))
+		# item rows: a kept row keeps its cost centre, a new row takes the PO's
+		row_cc = lambda v: lambda d: setattr(d.items[0], "cost_center", v)  # noqa: E731
+		add_row = lambda v: lambda d: d.append("items", {"item_code": d.items[0].item_code, "qty": 1,  # noqa: E731
+			"rate": 0, "cost_center": v})
+		check("pending, nothing changed: save allowed (buyer)", not hook_as(users["plain"], lambda d: None))
+		check("row cost centre change while pending refused (buyer)", hook_as(users["plain"], row_cc(other)))
+		if users["exec"]:
+			check("row cost centre change while pending refused (CEO+MD)", hook_as(users["exec"], row_cc(other)))
+		check("row cost centre change while pending allowed (Administrator)", not hook_as("Administrator", row_cc(other)))
+		check("new row on another cost centre while pending refused", hook_as(users["plain"], add_row(other)))
+		check("new row on the PO's cost centre while pending allowed", not hook_as(users["plain"], add_row(cc)))
+		check("new row with blank cost centre while pending allowed", not hook_as(users["plain"], add_row(None)))
+		# a row saved on its own skips the PO's save hook: the submit hook is the backstop
+		def submit_with(v):
+			d = frappe.get_doc("Purchase Order", po.name)
+			d.items[0].cost_center = v
+			return raises(lambda: t.po_before_submit_block_hold(d))
+		check("submit refused: Cost Center PO with a row on another cost centre", submit_with(other))
+		check("submit allowed: every row on the PO's cost centre", not submit_with(cc))
+		check("submit allowed: row with blank cost centre", not submit_with(None))
 		switch("")
 		check("routed Cost Center PO still frozen after the switch goes back",
 			hook_as(users["plain"], lambda d: setattr(d, "cost_center", other)))
 		frappe.db.set_value("Purchase Order", po.name, "ts_route_basis", "")
 		check("Purchase Category way PO: cost centre change while pending allowed (as today)",
 			not hook_as(users["plain"], lambda d: setattr(d, "cost_center", other)))
+		check("Purchase Category way PO: row cost centre change while pending allowed (as today)",
+			not hook_as(users["plain"], row_cc(other)))
+		check("Purchase Category way PO: submit with a row on another cost centre allowed (as today)",
+			not submit_with(other))
 
 	# POST only
 	for fn in (t.submit_for_approval, t.resubmit_document):

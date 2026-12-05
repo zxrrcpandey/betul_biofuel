@@ -779,6 +779,12 @@ def po_before_submit_block_hold(doc, method=None):
 	"""doc_event (PO before_submit): a held PO cannot be docstatus-submitted.
 	Closes the REST doc.submit() bypass — native Submit is only JS-hidden."""
 	_block_if_on_hold(doc)
+	# 6 Dec 2026 — a PO routed by its Cost Center is submitted only with every row on that Cost Center
+	if (doc.get("ts_route_basis") or "").startswith("Cost Center"):
+		rows = [str(r.idx) for r in doc.get("items") or [] if r.get("cost_center") and r.cost_center != doc.cost_center]
+		if rows:
+			frappe.throw(_("This PO was routed by Cost Center {0}, but row(s) {1} are on another Cost Center. "
+				"Ask the approver to revise the PO first.").format(doc.cost_center, ", ".join(rows)))
 
 
 def block_docs_against_held_po(doc, method=None):
@@ -3143,10 +3149,18 @@ def po_before_save(doc, method):
 	# PO waits for approval (CEO + MD included; Administrator only for repairs)
 	if (not doc.is_new() and frappe.session.user != "Administrator"
 			and (doc.ts_approval_status or "").startswith(("Pending", "Awaiting"))
-			and doc.has_value_changed("cost_center")
 			and (doc.get("ts_route_basis") or _po_route_by_cost_center())):
-		frappe.throw(_("Cost Center cannot be changed while this PO waits for approval. "
-			"Ask the approver to revise the PO first."))
+		if doc.has_value_changed("cost_center"):
+			frappe.throw(_("Cost Center cannot be changed while this PO waits for approval. "
+				"Ask the approver to revise the PO first."))
+		# item rows too: a kept row keeps its cost centre, a new row takes the PO's
+		old = doc.get_doc_before_save()
+		was = {r.name: r.get("cost_center") for r in (old.get("items") if old else None) or []}
+		moved = [str(r.idx) for r in doc.get("items") or [] if (r.get("cost_center") != was[r.name]
+			if r.name in was else (r.get("cost_center") or doc.cost_center) != doc.cost_center)]
+		if moved:
+			frappe.throw(_("Item row cost centre cannot be changed while this PO waits for approval (row {0}). "
+				"Ask the approver to revise the PO first.").format(", ".join(moved)))
 
 	# ── Executive (CEO + MD) override (v2.8.12) ──
 	# Allow full business-field edit on Draft + in-approval docs. Capture
