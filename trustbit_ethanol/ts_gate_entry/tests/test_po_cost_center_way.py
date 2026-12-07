@@ -56,7 +56,10 @@ def expected_roles(cat, amount, md):
 		base = [GPM, CEO]
 	else:
 		base = [CEO]
-	return base + [MD] if md else base
+	# a category whose Cost Center rule without the MD is switched off sends every PO to the MD (Grain, 8 Dec 2026)
+	always_md = not frappe.db.exists("TS PO Approval Rule", {"purchase_category": cat, "for_cost_center_way": 1,
+		"md_needed": 0, "is_active": 1})
+	return base + [MD] if md or always_md else base
 
 
 def expected_start(roles, user_roles):
@@ -187,7 +190,7 @@ def main():
 							and r["basis"] == ("Cost Center (no line)" if line is None else "Cost Center")
 							and flt(r["line"]) == flt(line or 0)
 							and pv and len(pv["route"]) == len(roles) - start
-							and (MD in got) == bool(md))
+							and (MD in got) == (MD in roles))  # over the line, or a category that always needs the MD
 						check(name, ok, f"got {got} start {tgt.step_order} want {roles}@{start} {r}")
 					except Exception as e:
 						frappe.clear_messages()
