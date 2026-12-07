@@ -24,6 +24,8 @@
 	const METHOD = "trustbit_ethanol.ts_gate_entry.report.ts_order_watch.ts_order_watch.get_page_data";
 	const LEVELS = ["Serious", "To check", "Note"];
 	const STORE = "ts_order_watch_view";
+	const STORE_MB = "ts_order_watch_measure_by";  // the MD's own Measure-by pick, kept between visits
+	const MEASURES = ["Purchase Category", "Cost Center"];
 
 	OW.LEVELS = LEVELS;
 	OW.LV = { Serious: "serious", "To check": "check", Note: "note" };
@@ -88,6 +90,12 @@
 	// a number that counts up when it comes into view
 	OW.num = (v, fmt) =>
 		`<span class="ow-num" data-ow-count="${Number(v) || 0}" data-ow-fmt="${fmt || "int"}">${OW.esc(FMT[fmt || "int"](Number(v) || 0))}</span>`;
+	// a line of 0 (a cost centre with no line, or one set at 0): every order needs the MD
+	OW.lineText = (v, none) => (v == null ? none || __("No MD line") : v === 0 ? __("Every order needs the MD") : OW.inr(v));
+	OW.byCC = (d) => (d || OW.data || {}).measure_by === "Cost Center";
+	// the header line, also in the brief: dates · company · Cost Center X · measured by cost centre
+	OW.scope = (d) => [__("{0} to {1}", [OW.day(d.from_date), OW.day(d.to_date)]), d.company, d.cost_center && __("Cost Center {0}", [d.cost_center]),
+		OW.byCC(d) && __("measured by cost centre")].filter(Boolean).join(" · ");
 	OW.when = (dt) => (dt ? moment(dt).format("D MMM YYYY, h:mm a") : "");
 	OW.day = (dt) => (dt ? moment(dt).format("D MMM YYYY") : "");
 
@@ -113,6 +121,7 @@
 			return n === 1 ? __("1 order between the two lines, no MD") : n ? __("{0} orders between the two lines, no MD", [n]) : __("No order between the two lines without the MD");
 		}
 		if (f.line == null || f.total == null) return "";
+		if (f.line === 0 && f.kind !== "more") return OW.lineText(0);
 		if (f.kind === "more") return __("{0} more than approved", [OW.inr(f.total - f.line)]);
 		if (f.total < f.line) return __("{0} under the {1}", [OW.inr(f.line - f.total), OW.lineName(f)]);
 		return f.total > f.line ? __("{0} over the {1}", [OW.inr(f.total - f.line), OW.lineName(f)]) : __("at the {0}", [OW.lineName(f)]);
@@ -204,7 +213,7 @@
 			d +=(pen ? `V${n1(y(s.line))}` : `M${n1(a)} ${n1(y(s.line))}`) + `H${n1(b)}`;
 			pen = true;
 			if (b - a < 46 || seen.includes(s.line)) return;
-			names += text("ow-tl-linename", a + 5, y(s.line) - 7, seen.length || b - a < 92 ? OW.short(s.line) : __("MD line {0}", [OW.short(s.line)]), "start");
+			names += text("ow-tl-linename", a + 5, y(s.line) - 7, s.line === 0 ? OW.lineText(0) : seen.length || b - a < 92 ? OW.short(s.line) : __("MD line {0}", [OW.short(s.line)]), "start");
 			seen.push(s.line);
 		});
 		// a light wash between the line before and the changed line, for as long as the changed line stood
@@ -228,7 +237,7 @@
 		// the orders between the two lines are drawn last, on top of the others
 		const dots = pts.filter((p) => !p.m.between).map(mark).join("") + hot.map(mark).join("");
 		const note = __("The stepped line is the MD line for {0} from {1} to {2}.", [lim.category, OW.day(rng.from), OW.day(rng.to)]) + " " +
-			(n ? __("Each mark is one order, placed at the time it was sent for approval and at its value.") : __("No order of this kind was sent for approval in these days.")) +
+			(n ? __("Each mark is one order, placed at the time it was sent for approval and at its value.") : OW.byCC() ? __("No order on this cost centre was sent for approval in these days.") : __("No order of this kind was sent for approval in these days.")) +
 			(lim.marks_cut > 0 ? " " + __("{0} more orders are not drawn.", [lim.marks_cut]) : "") + (most > top ? " " + __("An order above {0} sits on the top edge.", [OW.short(top)]) : "");
 		const key = (cls, text) => `<span><i class="ow-st-key ${cls}"></i>${OW.esc(text)}</span>`;
 		return `<div class="ow-tl ow-st ow-lv-${f._lv} ow-anim" data-ow-steps="${f._i}"><svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${OW.esc(note)}">
@@ -241,7 +250,7 @@
 		const os = f.orders || [], lim = f.kind === "limit";
 		if (!os.length) return "";
 		// only under a changed limit: the MD line in force when each order was sent for approval
-		const line = (o) => `<td data-l="${__("MD line that day")}">${OW.esc(o.line == null ? __("No MD line") : OW.inr(o.line))}${o.routed_at ? `<small>${OW.esc(__("sent for approval {0}", [OW.when(o.routed_at)]))}</small>` : ""}</td>`;
+		const line = (o) => `<td data-l="${__("MD line that day")}">${OW.esc(OW.lineText(o.line))}${o.routed_at ? `<small>${OW.esc(__("sent for approval {0}", [OW.when(o.routed_at)]))}</small>` : ""}</td>`;
 		const heading = lim ? (os.length > 1 ? __("The {0} orders between the two lines", [os.length]) : __("The order between the two lines")) : os.length > 1 ? __("The {0} orders", [os.length]) : __("The order");
 		const rows = os.map((o) => {
 			const approved = o.approved_at ? `${OW.esc(o.approved_by || "")}<small>${OW.esc(OW.when(o.approved_at))}</small>` : OW.esc(o.status || __("Not approved yet"));
@@ -304,18 +313,20 @@
 	OW.limits = (data) => {
 		const cats = (data.limits || []).filter((c) => (c.rows || []).length);
 		if (!cats.length) return "";
-		const moved = cats.filter((c) => c.changed > 0).length;
+		const moved = cats.filter((c) => c.changed > 0).length, cc = OW.byCC(data), what = cc ? __("Cost Center") : __("Kind of purchase");
+		const open = !cc || cats.reduce((t, c) => t + c.rows.length, 0) <= 8;
 		const pill = (c) => ` <span class="ow-pill ow-lv-check">${OW.icon("check")}<span>${OW.esc(c.changed === 1 ? __("Changed once") : __("Changed {0} times", [c.changed]))}</span></span>`;
-		const rows = cats.map((c) => c.rows.map((r, i) => `<tr><td data-l="${__("Kind of purchase")}">${i ? OW.esc(c.category) : `<b>${OW.esc(c.category)}</b>${c.changed > 0 ? pill(c) : ""}`}</td>
-			<td data-l="${__("MD line")}">${r.line == null ? OW.esc(__("No MD line")) : `<b>${OW.esc(OW.inr(r.line))}</b>`}${r.today ? `<small>${__("Today's limit")}</small>` : ""}</td>
+		const rows = cats.map((c) => c.rows.map((r, i) => `<tr><td data-l="${what}">${i ? OW.esc(c.category) : `<b>${OW.esc(c.category)}</b>${c.changed > 0 ? pill(c) : ""}`}</td>
+			<td data-l="${__("MD line")}">${r.line == null ? OW.esc(__("No MD line")) : `<b>${OW.esc(OW.lineText(r.line))}</b>`}${r.today ? `<small>${__("Today's limit")}</small>` : ""}</td>
 			<td data-l="${__("From")}">${OW.esc(r.from ? OW.when(r.from) : __("Since the start"))}</td>
 			<td data-l="${__("To")}">${OW.esc(r.to ? OW.when(r.to) : __("Still in force"))}</td></tr>`).join("")).join("");
 		const note = !moved ? "" : `<p class="ow-limits-note ow-lv-check">${OW.icon("check")}<span>${OW.esc(moved === 1 ? __("1 limit changed inside these dates.") : __("{0} limits changed inside these dates.", [moved]))}
 			${__("Every order is measured against the limit in force when it was sent for approval.")}</span></p>`;
 		const gaps = (data.gaps || []).map((g) => `<small class="ow-limits-gap">${OW.esc(g)}</small>`).join("");
-		return `<section class="ow-routine ow-limits ow-anim"><button type="button" class="ow-routine-head" data-ow-routine aria-expanded="true">${OW.icon("limit")}
-			<span><b>${__("Approval limits in these dates")}</b><small>${__("The MD line of each kind of purchase: an order of this amount or more needs the MD's approval.")}</small></span>${OW.icon("chevron")}</button>
-			<div class="ow-fold ow-routine-fold is-open"><div class="ow-fold-in">${note}<div class="ow-orders"><table><thead><tr><th>${__("Kind of purchase")}</th><th>${__("MD line")}</th><th>${__("From")}</th><th>${__("To")}</th></tr></thead>
+		const sub = cc ? __("The MD line of each cost centre. A cost centre not listed has no line: every order on it needs the MD.") : __("The MD line of each kind of purchase: an order of this amount or more needs the MD's approval.");
+		return `<section class="ow-routine ow-limits ow-anim"><button type="button" class="ow-routine-head" data-ow-routine aria-expanded="${open}">${OW.icon("limit")}
+			<span><b>${__("Approval limits in these dates")}</b><small>${sub}</small></span>${OW.icon("chevron")}</button>
+			<div class="ow-fold ow-routine-fold ${open ? "is-open" : ""}"><div class="ow-fold-in">${note}<div class="ow-orders"><table><thead><tr><th>${what}</th><th>${__("MD line")}</th><th>${__("From")}</th><th>${__("To")}</th></tr></thead>
 			<tbody>${rows}</tbody></table>${gaps}</div></div></div></section>`;
 	};
 	// the one-sentence line of a server that still sends `md_lines` (the limits card has replaced it)
@@ -381,11 +392,12 @@
 	function head(st) {
 		const d = st.data;
 		return `<div class="ow-head ow-anim"><div class="ow-head-text"><p>${__("Purchase orders that may have gone around the MD's approval, and other approval facts worth a look.")} ${OW.esc(OW.mdLine(d))}</p>
-			<small>${OW.esc(__("{0} to {1}", [OW.day(d.from_date), OW.day(d.to_date)]))}${d.company ? " · " + OW.esc(d.company) : ""}</small></div>
+			<small>${OW.esc(OW.scope(d))}</small></div>
 			<div class="ow-head-side"><span class="ow-switch-label">${__("View style")}</span>${switcher(st)}</div></div>`;
 	}
 	function body(st) {
 		const ctx = context(st);
+		if (st.data.note) return `<div class="ow-state ow-anim">${OW.icon("info", "ow-state-ic")}<h4>${OW.esc(st.data.note)}</h4></div>`;
 		if (!ctx.all.length) {
 			const ranked = OW.ranked(st.data);
 			return `<div class="ow-state ow-anim">${OW.icon("done", "ow-state-ic")}<h4>${__("Nothing found for these dates.")}</h4><p>${ranked ? __("No order in this period matches a check. The standing small orders are listed below.") : __("No order in this period matches any of the checks.")}</p></div>${ranked}`;
@@ -413,7 +425,7 @@
 	}
 	function load(page, soft) {
 		const st = page._ow, root = page.main.find(".ow-root");
-		const args = { from_date: page.fields_dict.from_date.get_value(), to_date: page.fields_dict.to_date.get_value(), company: page.fields_dict.company.get_value() || "" };
+		const args = Object.assign(page._ow_filters(), { cost_center: fillCC(page) });
 		// an emptied date: wait for it, and let a load that is already running still land
 		if (!args.from_date || !args.to_date) return;
 		// a filter box that reports a change without a new value (the date boxes do, right after the page opens) asks nothing
@@ -436,12 +448,29 @@
 				co.df.options = [""].concat(st.data.companies);
 				co.refresh();
 			}
+			if ((st.data.cost_centers || []).length) { st.ccs = st.data.cost_centers; fillCC(page); }
+			if (!st.mbPicked && st.data.measure_by) {  // show the view the server used, without asking again
+				const mb = page.fields_dict.measure_by;
+				st.mb = mb.value = st.data.measure_by;
+				if (mb.$input) mb.$input.val(st.mb);
+				st.asked = JSON.stringify(Object.assign({}, args, { measure_by: st.mb }));
+			}
 			paint(page);
 		}, (xhr) => {
 			if (seq !== st.seq) return;
 			if (xhr && xhr.status === 403) return stop(__("Order Watch could not be opened."), __("It is for the MD. If that is you, press Try again."));
-			stop(__("Order Watch could not read the orders."), __("Check the dates and the company, then press Try again."));
+			stop(__("Order Watch could not read the orders."), __("Check the dates, the company and the cost centre, then press Try again."));
 		});
+	}
+	// the Cost Center pick list holds the chosen company's cost centres (names from the server's answer); a cost centre
+	// of another company is emptied first, so the request never pairs a company with a cost centre outside it
+	function fillCC(page) {
+		const st = page._ow, box = page.fields_dict.cost_center, co = page.fields_dict.company.get_value() || "";
+		const names = (st.ccs || []).filter((c) => !co || c.company === co).map((c) => c.name), key = co + "|" + names.length;
+		if (st.ccs && key !== st.ccKey) { st.ccKey = key; box.df.options = [""].concat(names); box.refresh(); }
+		const v = box.get_value() || "";
+		if (v && st.ccs && !names.includes(v)) { box.set_value(""); return ""; }
+		return v;
 	}
 	function openFold(root, st, i, open) {
 		const fold = root.find(`.ow-fold[data-ow-fold="${i}"]`), f = st.data.findings[i];
@@ -473,7 +502,7 @@
 			hide();
 			const tip = box.querySelector(".ow-st-tip"), row = (tag, text) => { const el = document.createElement(tag); el.textContent = text; return el; };
 			tip.replaceChildren(row("b", OW.inr(m.value)), row("span", m.name), row("span", __("Sent for approval {0}", [OW.when(m.at)])),
-				row("span", m.line == null ? __("Line that day: no MD line") : __("Line that day: {0}", [OW.inr(m.line)])));
+				row("span", __("Line that day: {0}", [OW.lineText(m.line, __("no MD line"))])));
 			tip.hidden = false;
 			// placed above the mark (below it when there is no room), kept inside the part of the chart that is on screen;
 			// on a phone the chart scrolls sideways inside its box, so the box's own scroll is added
@@ -518,14 +547,27 @@
 		try { view = localStorage.getItem(STORE) || view; } catch (e) { /* no storage: the brief view */ }
 		const st = (page._ow = { data: null, view: OW.views[view] ? view : "brief", level: "all", kind: "all", sel: 0, seq: 0, timer: null });
 		OW.page = page;
-		const again = () => { if (!st.ready) return; clearTimeout(st.timer); st.timer = setTimeout(() => load(page, true), 350); };
+		// a pick kept from an earlier visit is asked for first; the answer then shows it in the box
+		try { const kept = localStorage.getItem(STORE_MB); if (MEASURES.includes(kept)) st.mb = kept; } catch (e) { /* no storage: the setting's view */ }
+		const again =() => { if (!st.ready) return; clearTimeout(st.timer); st.timer = setTimeout(() => load(page, true), 350); };
 		page.add_field({ fieldname: "from_date", label: __("From Date"), fieldtype: "Date", default: frappe.datetime.add_days(frappe.datetime.get_today(), -90), change: again });
 		page.add_field({ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", default: frappe.datetime.get_today(), change: again });
 		// an MD-only login cannot read Company: a Link box would refuse every value, so it gets a pick list
 		// that the first answer fills with the company names
 		const link = frappe.model.can_read("Company");
 		page.add_field({ fieldname: "company", label: __("Company"), fieldtype: link ? "Link" : "Select", options: link ? "Company" : [""], change: again });
-		const filters = () => ({ from_date: page.fields_dict.from_date.get_value(), to_date: page.fields_dict.to_date.get_value(), company: page.fields_dict.company.get_value() || "" });
+		// opens on the view the PO approval setting names (the server's answer); a pick by the MD then wins
+		page.add_field({ fieldname: "measure_by", label: __("Measure by"), fieldtype: "Select", change: () => {
+				st.mbPicked = true;
+				const v = page.fields_dict.measure_by.get_value();
+				try { if (st.ready && MEASURES.includes(v)) localStorage.setItem(STORE_MB, v); } catch (e) { /* not remembered, nothing else changes */ }
+				again();
+			},
+			options: [{ label: __("By Purchase Category"), value: "Purchase Category" }, { label: __("By Cost Center"), value: "Cost Center" }] });
+		page.add_field({ fieldname: "cost_center", label: __("Cost Center"), fieldtype: "Select", options: [""], change: again });
+		const filters = (page._ow_filters = () => ({ from_date: page.fields_dict.from_date.get_value(), to_date: page.fields_dict.to_date.get_value(),
+			company: page.fields_dict.company.get_value() || "", measure_by: st.mbPicked ? page.fields_dict.measure_by.get_value() || "" : st.mb || "",
+			cost_center: page.fields_dict.cost_center.get_value() || "" }));
 		page.set_secondary_action(__("Table / Export"), () => frappe.set_route("query-report", "TS Order Watch", filters()));
 		page.add_action_icon("refresh", () => load(page), "", __("Read the orders again"));
 		// after the menu has closed, or it is printed on top of the page

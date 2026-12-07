@@ -49,7 +49,7 @@ const owListTile = ([label, value, sub, cls]) =>
 	`<div class="ow-l-tile ow-anim ${cls || ""}"><span>${OW.esc(label)}</span><b>${value}</b>${sub ? `<small>${OW.esc(sub)}</small>` : ""}</div>`;
 // a changed limit: the line before, the changed line and how long it stood, the orders between the two, who changed it (a role)
 function owListLimit(f) {
-	const l = f.limit, n = (f.orders || []).length, amt = (v) => (v == null ? OW.esc(__("No MD line")) : OW.num(v, "inr"));
+	const l = f.limit, n = (f.orders || []).length, amt = (v) => (v == null || v === 0 ? OW.esc(OW.lineText(v)) : OW.num(v, "inr"));
 	const up = l.direction !== "lowered" && l.direction !== "introduced";
 	const stood = l.back_at ? __("{0} to {1}", [OW.day(l.at), OW.day(l.back_at)]) : __("from {0}", [OW.day(l.at)]);
 	const who = l.same_account && l.back_at ? __("both changes, the same account") : l.back_at && l.back_by_role ? __("set back by {0}", [l.back_by_role]) : "";
@@ -63,7 +63,7 @@ function owListTiles(f) {
 	const os = f.orders || [], one = os[0], t = [], more = f.kind === "more", diff = f.total - f.line;
 	const lakh = (v) => (Math.abs(v) >= 1e5 ? OW.short(v) : "");
 	if (f.total != null) t.push([f.kind === "split" ? __("Together") : more ? __("Received") : __("Order value"), OW.num(f.total, "inr"), lakh(f.total)]);
-	if (f.line != null) t.push([__("The {0}", [OW.lineName(f)]), OW.num(f.line, "inr"), lakh(f.line)]);
+	if (f.line != null) t.push([__("The {0}", [OW.lineName(f)]), f.line === 0 && !more ? OW.esc(OW.lineText(0)) : OW.num(f.line, "inr"), lakh(f.line)]);
 	if (f.total != null && f.line > 0 && diff) {
 		t.push([diff < 0 ? __("Under by") : more ? __("More than approved") : __("Over by"), OW.num(Math.abs(diff), "inr"),
 			__("{0}% of the {1}", [Math.floor((f.total / f.line) * 1000) / 10, OW.lineName(f)]), "is-hi"]);
@@ -86,7 +86,7 @@ function owListDetail(f) {
 	return `<div class="ow-detail ow-l-d ow-lv-${f._lv}">
 		<p class="ow-l-tags ow-anim">${OW.pill(f.level)}<span>${OW.kindIcon(f)}${OW.esc(OW.title(f))}</span></p>
 		<h4 class="ow-l-say ow-anim">${OW.esc(f.summary)}</h4>
-		<p class="ow-l-meta ow-anim">${[OW.supplier(f), f.company].filter(Boolean).map((s) => OW.esc(s)).join(" · ")}</p>
+		<p class="ow-l-meta ow-anim">${[OW.supplier(f), f.company, f.kind !== "limit" && f.cost_center].filter(Boolean).map((s) => OW.esc(s)).join(" · ")}</p>
 		${OW.used(f)}${OW.also(f)}<div class="ow-l-tiles">${owListTiles(f)}</div>${what}${OW.orders(f)}${OW.facts(f)}</div>`;
 }
 

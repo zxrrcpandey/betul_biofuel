@@ -86,7 +86,7 @@ function owBriefTally(ctx) {
 		<i class="ow-b-meter" style="--s:${share}%"><i class="ow-lv-serious"></i><i class="ow-lv-check"></i></i>
 		<small>${__("Orders under Serious and To check findings, each order counted once.")}</small></div>` : "";
 	return `<section class="ow-b-card ow-b-tally ow-anim"><h4 class="ow-b-h">${__("In this brief")}</h4>
-		<small>${OW.esc(__("{0} to {1}", [OW.day(d.from_date), OW.day(d.to_date)]))}${d.company ? " · " + OW.esc(d.company) : ""}</small>
+		<small>${OW.esc(OW.scope(d))}</small>
 		<div class="ow-b-tally-rows">${rows}</div>${total}</section>`;
 }
 

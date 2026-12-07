@@ -923,3 +923,8 @@
 	.ow-tl-bar { transform: none !important; }
 	.ow-tl-run { stroke-dashoffset: 0 !important; }
 }
+
+/* phone: the five filter boxes two to a row */
+@media (max-width: 767px) {
+	#page-order-watch .page-form > .col-md-2 { flex: 0 0 50%; max-width: 50%; }
+}

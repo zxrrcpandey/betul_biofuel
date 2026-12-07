@@ -18,6 +18,8 @@ reaching the MD, and other approval facts (plan 7D, build spec 14 Nov 2026).
   for the one doctype TS PO Approval Rule only, so each order is measured
   against the limit in force when it was sent for approval. The accounts
   that changed a limit stay in the data dict; the page gets a role.
+- Measure by cost centre (6 Dec 2026): the MD line master TS PO Cost Center Limit is read the same way (its rows,
+  Version and Deleted Document rows, this one doctype only). The Cost Center filter is a bound parameter.
 - All SQL lives here; the checks live in ts_order_watch_rules (no DB access).
 """
 
@@ -37,6 +39,8 @@ ALLOWED_ROLES = ("MD",)  # user's decision 14 Nov 2026: MD only, no System Manag
 # Role label of an account: the first of these it holds, else "Other" (spec 3.6).
 ROLE_ORDER = ("MD", "CEO", "AVP", "Purchase Manager", "Grain Purchase Manager", "Purchase User")
 RULE_DT = "TS PO Approval Rule"  # the live approval limits (TS Approval Limit is the unread v1.0 table)
+CC_DT = "TS PO Cost Center Limit"  # the MD line of each cost centre (Cost Center way)
+MEASURE_BY = ("Purchase Category", "Cost Center")
 NUMS = ("conversion_rate", "grand_total", "base_grand_total", "base_net_total", "per_received", "amount_at_submission",
 	"md_line_used")
 PO_COLS = """po.name, po.company, po.supplier, IFNULL(po.ts_purchase_category, '') AS category, po.currency,
@@ -112,6 +116,8 @@ def _pos(conds, p):
 	conds = list(conds) + ru.conf_match_clauses("Purchase Order", "po")
 	if p.company:
 		conds.append("po.company = %(company)s")
+	if p.cost_center:
+		conds.append("po.cost_center = %(cost_center)s")
 	return frappe.db.sql(f"SELECT {PO_COLS} FROM `tabPurchase Order` po WHERE {' AND '.join(conds)}", p, as_dict=True)
 
 
@@ -152,6 +158,32 @@ def _history(cc_way=0):
 	return now, rules.history(now, versions, deleted)
 
 
+def _cc_history():
+	"""Each cost centre's MD line through time: its master row is read as a rule with one MD step (cost centre in
+	the place of the category, md_approval_from as its lowest amount) and rebuilt by rules.history."""
+	md, ren = [{"name": "md", "step_order": 1, "role": "MD"}], {"cost_center": "purchase_category", "md_approval_from": "min_amount"}
+	now = {r.name: {"cat": r.cost_center, "low": flt(r.md_approval_from), "high": 0.0, "on": cint(r.is_active),
+		"creation": get_datetime(r.creation), "owner": r.owner, "steps": md}
+		for r in frappe.db.sql(f"SELECT name, cost_center, md_approval_from, is_active, creation, owner FROM `tab{CC_DT}`", as_dict=True)}
+
+	def renamed(d):
+		if isinstance(d, dict):
+			d = dict(d, changed=[[ren.get(c[0], c[0])] + list(c[1:]) for c in d.get("changed") or [] if isinstance(c, list) and c])
+		return d
+
+	versions = [{"docname": v.docname, "at": get_datetime(v.creation), "by": v.owner, "data": renamed(_json(v.data))}
+		for v in frappe.db.sql("SELECT docname, data, creation, owner FROM `tabVersion` WHERE ref_doctype = %s ORDER BY creation",
+			CC_DT, as_dict=True)]
+	deleted = []
+	for d in frappe.db.sql("""SELECT deleted_name, data, creation, owner FROM `tabDeleted Document`
+			WHERE deleted_doctype = %s ORDER BY creation""", CC_DT, as_dict=True):
+		doc = _json(d.data) or {}
+		deleted.append({"name": d.deleted_name, "at": get_datetime(d.creation), "by": d.owner, "doc": dict(doc,
+			purchase_category=doc.get("cost_center"), min_amount=doc.get("md_approval_from"), approval_steps=md)})
+	h = rules.history(now, versions, deleted)
+	return {c: x["md"] for c, x in h["lines"].items()}, h["gaps"]
+
+
 def _change_roles(accounts):
 	"""Account -> the roles to name it by: every role it holds that may edit the rule table (an account holding
 	several is said as such: "MD + CEO + IT Head" is an admin login, not the MD), else the usual label. The page
@@ -171,6 +203,12 @@ def _change_roles(accounts):
 	return {a: label(a) for a in accounts}
 
 
+def _default_measure_by():
+	"""The view a blank "Measure by" opens with: the way PO approval is decided today (TS Settings switch)."""
+	from trustbit_ethanol.ts_gate_entry.ts_po_approval import _po_route_by_cost_center
+	return "Cost Center" if _po_route_by_cost_center() else MEASURE_BY[0]
+
+
 def load(filters=None):
 	"""The data dict of spec section 2 (the rules' only input)."""
 	f = frappe._dict(filters or {})
@@ -178,11 +216,17 @@ def load(filters=None):
 	from_date = getdate(f.from_date or add_days(to_date, -90))
 	if from_date > to_date:
 		frappe.throw(_("From Date must be on or before To Date."))
-	if f.company and not frappe.db.exists("Company", {"name": f.company}):  # dict form: L449
+	if f.company and (not isinstance(f.company, str) or not frappe.db.exists("Company", {"name": f.company})):  # dict form: L449
 		frappe.throw(_("Company {0} not found.").format(frappe.utils.escape_html(f.company)))  # shown as HTML
+	f.measure_by = f.measure_by or _default_measure_by()  # blank: what the PO approval switch says
+	if f.measure_by not in MEASURE_BY:
+		frappe.throw(_("Measure by must be Purchase Category or Cost Center."))
+	if f.cost_center and (not isinstance(f.cost_center, str) or not frappe.db.exists("Cost Center", {"name": f.cost_center})):  # dict form: L449
+		frappe.throw(_("Cost Center {0} not found.").format(frappe.utils.escape_html(f.cost_center)))
+	by_cc = f.measure_by == "Cost Center"
 	now = getdate(today())
 	fy = date(to_date.year if to_date.month >= 4 else to_date.year - 1, 4, 1)
-	p = frappe._dict(company=f.company or None, pending="Pending%", awaiting="Awaiting Send to%",
+	p = frappe._dict(company=f.company or None, cost_center=f.cost_center or None, pending="Pending%", awaiting="Awaiting Send to%",
 		from_date=from_date, to_date=to_date, end=add_days(to_date, 1),
 		# a group can start 7 days before from_date and its facts look 8 weeks further back; R32: 90 days and the FY
 		start=min(add_days(from_date, -63), add_days(to_date, -90), fy))
@@ -195,12 +239,21 @@ def load(filters=None):
 	found = _pos([LIVE, "po.creation >= %(start)s", "po.creation < %(end)s"], p)
 	found += _pos(["po.docstatus = 1", RECEIVED_IN_WINDOW], p)
 	md_lines = [e["line"] for h in hist["lines"].values() for e in h["md"] if e["line"] is not None]
-	if cc_hist["rules"]:
-		md_lines.append(0.0)  # a cost centre line can be anything down to 0
-	if md_lines:  # R44: open, nothing received, at or over the lowest line there ever was, approved over 60 days ago
-		p.update(closed=("Closed", "Completed", "Cancelled", "Delivered"), min_md=min(md_lines), aged=add_days(now, -60))
+	cc_md, cc_gaps = _cc_history() if by_cc else ({}, [])
+	if f.company and cc_md:  # a chosen company: its own cost centres' limits only (card, R45, record notes)
+		own = set(frappe.get_all("Cost Center", filters={"company": f.company}, pluck="name"))
+		cc_md = {c: run for c, run in cc_md.items() if c in own}
+		cc_gaps = [g for g in cc_gaps if g.get("cat") in own]
+	if md_lines or cc_hist["rules"]:  # R44: open, nothing received, approved over 60 days ago, at or over the lowest
+		# category line there ever was; an order routed the Cost Center way is measured on its own recorded line (any
+		# amount). The cost centre view measures R44 on the line an order went through, so cost centre lines add nothing.
+		p.update(closed=("Closed", "Completed", "Cancelled", "Delivered"), min_md=min(md_lines) if md_lines else None,
+			aged=add_days(now, -60))
+		big = ["po.base_grand_total >= %(min_md)s"] if md_lines else []
+		if cc_hist["rules"]:
+			big.append("IFNULL(po.ts_route_basis, '') != ''")
 		old = _pos(["po.docstatus = 1", "po.status NOT IN %(closed)s", "IFNULL(po.per_received, 0) = 0",
-			"po.base_grand_total >= %(min_md)s", "IFNULL(po.ts_approved_date, po.creation) < %(aged)s"], p)
+			"(" + " OR ".join(big) + ")", "IFNULL(po.ts_approved_date, po.creation) < %(aged)s"], p)
 		if old:  # newer orders to the same suppliers, for "a newer order repeats it"
 			p.update(sups=tuple({o.supplier for o in old}), first=min(o.creation for o in old))
 			found += old + _pos([LIVE, "po.supplier IN %(sups)s", "po.creation > %(first)s"], p)
@@ -224,6 +277,8 @@ def load(filters=None):
 		state = rules.state_at(rule_hist, o.approval_rule, o.routed_at)
 		steps = o.steps = state["steps"] if state else None
 		o.md_line = flt(o.md_line_used) if o.route_basis else rules.line_at(hist["lines"], o.category, "md", o.routed_at)
+		if by_cc and not o.route_basis:  # the line it is measured on in this view; no line is 0
+			o.md_line = flt(rules.line_at({o.cost_center: {"md": cc_md.get(o.cost_center) or []}}, o.cost_center, "md", o.routed_at))
 		step_role = {s["step_order"]: s["role"] for s in steps or []}
 		ok = [x for x in lg if x.action in ("Approved", "Final Approved")]
 		# the step decides, not the person (some logins hold both CEO and MD); no rule: the logged role
@@ -285,8 +340,10 @@ def load(filters=None):
 		"stock_allowance": flt(frappe.db.get_single_value("Stock Settings", "over_delivery_receipt_allowance")),
 		"item_receipts": item_receipts, "line_history": hist["lines"], "rule_history": rule_hist,
 		"cc_line_history": cc_hist["lines"],
-		"history_gaps": hist["gaps"],
-		"change_roles": _change_roles(e.get("by") for h in hist["lines"].values() for k in h.values() for e in k)}
+		"history_gaps": hist["gaps"], "measure_by": f.measure_by, "cost_center": f.cost_center or None,
+		"cc_md_history": cc_md, "cc_md_gaps": cc_gaps,
+		"change_roles": _change_roles([e.get("by") for h in hist["lines"].values() for k in h.values() for e in k]
+			+ [e.get("by") for run in cc_md.values() for e in run])}
 
 
 def _money(v):
@@ -305,7 +362,7 @@ def _columns():
 	# Supplier is plain text: an MD-only login cannot read Supplier, and query_report.run refuses a report whose
 	# Link column points at a doctype the user cannot read (spec 1: no Link the MD cannot open).
 	return [c("level", "Level", width=90), c("checks", "Check", width=110), c("found", "What was found", width=420),
-		c("supplier", "Supplier", width=160), c("company", "Company", width=150),
+		c("supplier", "Supplier", width=160), c("company", "Company", width=150), c("cost_center", "Cost Center", width=150),
 		c("total", "Total", "Currency"), c("over_by", "Over the line by", "Currency"),
 		c("po", "Order", "Link", 170, "Purchase Order"), c("entry_time", "Entry time", "Datetime", 150),
 		c("po_date", "PO date", width=170), c("value", "Value", "Currency"), c("items", "Items", width=240),
@@ -321,37 +378,38 @@ def _order_row(o, its, recs):
 	if len(its) > 3:
 		names.append(_("+{0} more").format(len(its) - 3))
 	when = o.final_approved_at and "{0} {1}".format(o.final_approver_role or "", o.final_approved_at.strftime("%d-%m-%Y %H:%M"))
-	return {"indent": 1, "po": o.name, "supplier": o.supplier, "company": o.company, "entry_time": o.creation,
+	return {"indent": 1, "po": o.name, "supplier": o.supplier, "company": o.company, "cost_center": o.cost_center, "entry_time": o.creation,
 		"po_date": o.transaction_date.strftime("%d-%m-%Y") + typed, "value": o.base_grand_total,
 		"items": "; ".join(names), "request": ", ".join(sorted({i.material_request for i in its if i.material_request})),
 		"entered_by": o.entered_role, "approved": (when or o.approval_status or "").strip(),
 		"received": _("{0} receipt(s), {1}").format(len(got), _money(value)) if got else _("Nothing received yet")}
 
 
-def _limit_rows(out):
-	"""The top block of the Table / Export: the MD limit of each category in the selected dates."""
+def _limit_rows(out, by_cc=False):
+	"""The top block of the Table / Export: the MD limit of each category (or cost centre) in the selected dates."""
 	rows = []
 	for l in out.get("limits") or []:
 		parts = []
 		for r in l["rows"]:
-			line = _money(r["line"]) if r["line"] is not None else _("no MD step")
+			line = _("no MD step") if r["line"] is None else _("₹0 (every order needs the MD)") if not r["line"] else _money(r["line"])
 			when = [w for w in (r["from"] and _("from {0}").format(get_datetime(r["from"]).strftime("%d-%m-%Y %H:%M")),
 				r["to"] and _("to {0}").format(get_datetime(r["to"]).strftime("%d-%m-%Y %H:%M"))) if w]
 			parts.append(line if len(l["rows"]) == 1 else "{0} {1}".format(line, " ".join(when)))
 		rows.append({"indent": 1, "found": "{0}: {1}{2}".format(l["category"], "; ".join(parts),
 			"" if l["changed"] else " " + _("(not changed in these dates)"))})
 	rows += [{"indent": 1, "found": g} for g in out.get("gaps") or []]
-	return [{"indent": 0, "found": _("Approval limits in these dates (the MD line of each category)")}] + rows if rows else []
+	head = _("the MD line of each cost centre") if by_cc else _("the MD line of each category")
+	return [{"indent": 0, "found": _("Approval limits in these dates ({0})").format(head)}] + rows if rows else []
 
 
 def _rows(out, data):
-	orders, items, rows = data["orders"], {}, _limit_rows(out)
+	orders, items, rows = data["orders"], {}, _limit_rows(out, data.get("measure_by") == "Cost Center")
 	for i in data["items"]:
 		items.setdefault(i.po, []).append(i)
 	for p in out.get("points") or []:
 		rows.append({"indent": 0, "level": p.get("level"), "checks": " + ".join(p.get("checks") or []),
 			"found": p.get("summary"), "supplier": p.get("supplier"), "company": p.get("company"),
-			"total": p.get("total"), "over_by": p.get("over_by") if p.get("line") is not None else None})
+			"cost_center": p.get("cost_center"), "total": p.get("total"), "over_by": p.get("over_by") if p.get("line") is not None else None})
 		rows += [_order_row(orders[n], items.get(n, []), data["receipts"].get(n, []))
 			for n in p.get("orders") or [] if n in orders]
 		texts = [p.get("line_used"), p.get("tie")] + list(p.get("facts_against") or []) + list(p.get("extra_rows") or [])
@@ -368,7 +426,7 @@ def _rows(out, data):
 			"found": _("{0}: {1}{2} orders · largest {3}").format(r["label"], sums, cint(r["orders"]), _money(r["largest"]))
 				+ "".join(" · " + m for m in r.get("marks") or [])})
 	if not (out.get("points") or ranked):
-		rows.append({"indent": 0, "found": _("Nothing found for these dates.")})
+		rows.append({"indent": 0, "found": _(out.get("note") or "Nothing found for these dates.")})
 	blank = dict.fromkeys(("total", "over_by", "value"))  # the desk shows a MISSING money key as "₹ 0.00", None as blank
 	return [{k: _inert(v) for k, v in {**blank, **r}.items()} for r in rows]
 
@@ -395,10 +453,11 @@ CHECK_PREFIX = re.compile(r"^R\d+(?:/R\d+)?: ")  # a merged finding's extra line
 
 
 @frappe.whitelist()
-def get_page_data(from_date=None, to_date=None, company=None):
+def get_page_data(from_date=None, to_date=None, company=None, measure_by=None, cost_center=None):
 	"""Read-only. Every text value is plain text as people typed it: the page escapes all of it."""
 	_check_role()  # FIRST STATEMENT: the MD only, and never inside a background job
-	data = load({"from_date": from_date, "to_date": to_date, "company": company})
+	data = load({"from_date": from_date, "to_date": to_date, "company": company, "measure_by": measure_by,
+		"cost_center": cost_center})
 	out = rules.find_points(data)
 	orders, items = data["orders"], {}
 	for i in data["items"]:
@@ -410,6 +469,9 @@ def get_page_data(from_date=None, to_date=None, company=None):
 		return sum(flt(orders[n].base_grand_total) for n in names)
 
 	return {"from_date": str(data["from_date"]), "to_date": str(data["to_date"]), "company": company or "",
+		"measure_by": data["measure_by"], "cost_center": cost_center or "", "note": _(out["note"]) if out.get("note") else "",
+		# for the Cost Center pick list (names and company only; an MD-only login may not read Cost Center)
+		"cost_centers": frappe.get_all("Cost Center", filters={"is_group": 0}, fields=["name", "company"], order_by="name"),
 		# the MD limit of each category in these dates (one row per stretch), and where its record is not whole
 		"limits": out.get("limits") or [], "gaps": out.get("gaps") or [],
 		"last_line": _(rules.LAST_LINE),
@@ -431,7 +493,7 @@ def _finding(p, orders, items, receipts):
 	return {"level": p.get("level"), "kind": PAGE_KINDS.get(check, "other"),
 		"kinds": list(dict.fromkeys(PAGE_KINDS.get(c, "other") for c in checks)), "review_line": check.startswith("R38"),
 		"summary": p.get("summary"), "supplier": p.get("supplier"), "company": p.get("company"),
-		"line": p.get("line"), "total": p.get("total"), "over_by": p.get("over_by") if p.get("line") is not None else None,
+		"cost_center": p.get("cost_center"), "line": p.get("line"), "total": p.get("total"), "over_by": p.get("over_by") if p.get("line") is not None else None,
 		"facts": [CHECK_PREFIX.sub("", t) for t in texts if t and t not in last],
 		# line_used: the limit the orders were measured against, in words (only where it ever changed);
 		# limit: the change itself, for the "Approval limit changed" finding (roles, never accounts)
@@ -441,7 +503,7 @@ def _finding(p, orders, items, receipts):
 
 def _order_card(o, its, recs):
 	row = _order_row(o, its, recs)
-	return {"name": o.name, "supplier": o.supplier, "entered_at": o.creation, "po_date": row["po_date"],
+	return {"name": o.name, "supplier": o.supplier, "cost_center": o.cost_center, "entered_at": o.creation, "po_date": row["po_date"],
 		"value": flt(o.base_grand_total), "items": row["items"], "request": row["request"],
 		"entered_by": o.entered_role, "approved_by": o.final_approver_role, "approved_at": o.final_approved_at,
 		"status": o.approval_status, "received": row["received"],

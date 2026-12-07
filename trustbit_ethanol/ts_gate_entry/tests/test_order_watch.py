@@ -49,7 +49,7 @@ PM, CEO, MD = ({"step_order": 1, "role": "Purchase Manager"}, {"step_order": 2, 
 STEPS = {"Store-Under 1L": [dict(CEO, step_order=1)], "Store-1L to 6L": [PM, CEO], "Store-Above 6L": [PM, CEO, MD],
 	"Grain-Under 6L": [dict(PM, role="Grain Purchase Manager"), CEO], "Grain-Above 6L": [dict(PM, role="Grain Purchase Manager"), CEO, MD],
 	"Coal-Under 30L": [dict(CEO, step_order=1)], "Coal-Above 30L": [dict(CEO, step_order=1), dict(MD, step_order=2)]}
-KEYS = {"checks", "level", "summary", "supplier", "company", "category", "line", "total", "over_by", "orders", "tie",
+KEYS = {"checks", "level", "summary", "supplier", "company", "cost_center", "category", "line", "total", "over_by", "orders", "tie",
 	"facts_against", "extra_rows", "line_used", "limit"}
 LIMIT_KEYS = {"category", "direction", "old", "new", "at", "back_at", "back_to", "by_role", "back_by_role", "same_account",
 	"range", "steps", "marks", "marks_cut"}
@@ -975,6 +975,228 @@ def part_a():
 	test("no account id, no person and no loaded word in any output; roles only", t_words)
 
 
+# -- Part A2: measure by cost centre (6 Dec 2026) --
+CCX, CCY, CC_NONE = "WTP - BBPL", "Civil - BBPL", "Maize Dryer - BBPL"
+CC_SET = datetime(2026, 9, 1, 10)
+
+
+def cc_world(lines=None, **kw):
+	"""A world measured by cost centre. lines: {cost centre: [(from, line), ...]}, the first one its setup."""
+	w = world()
+	w["measure_by"] = "Cost Center"
+	w["cc_md_history"] = {c: [{"from": None, "since": run[0][0], "line": run[0][1], "by": None}]
+		+ [{"from": t, "line": v, "by": "acct-admin"} for t, v in run[1:]]
+		for c, run in (lines if lines is not None else {CCX: [(CC_SET, 100000.0)], CCY: [(CC_SET, 100000.0)]}).items()}
+	w.update(kw)
+	return w
+
+
+def part_a_cc():
+	print("part A2: measure by cost centre")
+	F = rules.find_points
+	dump = lambda res: json.dumps(res, default=str, sort_keys=True)  # noqa: E731
+
+	def rich(w):
+		order(w, "PO-C-01", 350000, T0, cost_center=CCX)
+		order(w, "PO-C-02", 300000, T0 + 2 * DAY, cost_center=CCX)  # with 01: an R30 group on the Store line
+		order(w, "PO-C-03", 700000, T0 + DAY, supplier=S2, cost_center=CCY)  # over the Store line, no MD
+		order(w, "PO-C-04", 150000, T0 + 3 * DAY, supplier=S3, cost_center=CCX, route_basis="Cost Center", md_line_used=100000.0)
+		order(w, "PO-C-05", 60000, T0 + 4 * DAY, supplier=S3, cost_center=CC_NONE)
+		return w
+
+	def t_default():
+		base = dump(F(rich(world())))
+		eq(dump(F(dict(rich(world()), measure_by=""))), base, "measure_by blank")
+		eq(dump(F(dict(rich(world()), measure_by="Purchase Category"))), base, "measure_by Purchase Category")
+		eq(dump(F(dict(rich(cc_world()), measure_by=None))), base, "cost-centre lines handed over, default view")
+	test("CC default view: blank, 'Purchase Category' and no choice give the same output", t_default)
+
+	def t_r36():
+		w = cc_world()
+		order(w, "PO-C-11", 150000, T0, cost_center=CCX)
+		p = one(F(w), "R36")
+		eq((p["level"], p["line"], p["cost_center"], p["orders"]), ("To check", 100000.0, CCX, ["PO-C-11"]), "R36 point")
+		check("the line of cost centre WTP - BBPL in force since 01-09-2026" in (p["line_used"] or ""), p["line_used"])
+		check("the MD was not needed under the rules of that day" in p["tie"] and "Store MD line of ₹6,00,000" in p["tie"], p["tie"])
+		eq(pts(F(dict(w, measure_by="Purchase Category")), "R36"), [], "default view: under the Store line, no R36")
+	test("CC R36: over its cost-centre line, kept to the category rules = To check, the line named", t_r36)
+
+	def t_serious():
+		w = cc_world()
+		order(w, "PO-C-12", 700000, T0, cost_center=CCX)
+		eq(one(F(w), "R36")["level"], "Serious", "over its category line too")
+	test("CC R36: also over its category line without the MD = Serious", t_serious)
+
+	def t_noline():
+		for label, lines in (("not in the master", None), ("switched off", {CC_NONE: [(CC_SET, None)], CCX: [(CC_SET, 100000.0)]})):
+			w = cc_world(lines)
+			order(w, "PO-C-21", 60000, T0, cost_center=CC_NONE)
+			order(w, "PO-C-22", 40000, T0 + 9 * DAY, supplier=S2, cost_center=CC_NONE)
+			p = one(F(w), "R36")
+			eq((p["orders"], p["line"], p["total"], p["level"], p["cost_center"]), (["PO-C-21", "PO-C-22"], 0.0, 100000, "To check", CC_NONE), label)
+			check("(it has no line): 2 order(s), ₹1,00,000 together" in p["summary"] and "had no line" in p["line_used"], p["summary"])
+		w = cc_world()
+		order(w, "PO-C-23", 60000, T0, cost_center=CC_NONE)
+		order(w, "PO-C-24", 60000, T0, supplier=S2, cost_center="Boiler - BBPL")
+		eq(sorted(p["cost_center"] for p in pts(F(w), "R36")), ["Boiler - BBPL", CC_NONE], "one card per cost centre")
+	test("CC no line (not in the master / switched off) = every order needs the MD, one card per cost centre", t_noline)
+
+	def t_split():
+		w = cc_world()
+		order(w, "PO-C-31", 60000, T0, cost_center=CCX)
+		order(w, "PO-C-32", 60000, T0 + 3 * DAY, cost_center=CCX)
+		p = [x for x in pts(F(w), "R30") if x["checks"][0] == "R30"]
+		eq([(x["orders"], x["line"], x["cost_center"]) for x in p], [(["PO-C-31", "PO-C-32"], 100000.0, CCX)], "one group on WTP")
+		w = cc_world()
+		order(w, "PO-C-33", 60000, T0, cost_center=CCX)
+		order(w, "PO-C-34", 60000, T0 + 3 * DAY, cost_center=CCY)
+		eq([x for x in pts(F(w), "R30") if x["checks"][0] == "R30"], [], "two cost centres: no group")
+	test("CC splits group per supplier + cost centre + line", t_split)
+
+	def t_stamped():
+		w = cc_world()
+		order(w, "PO-C-41", 60000, T0, cost_center=CCX)
+		order(w, "PO-C-42", 60000, T0 + 2 * DAY, cost_center=CCX, route_basis="Cost Center", md_line_used=100000.0)
+		eq([x["orders"] for x in pts(F(w), "R30") if x["checks"][0] == "R30"], [["PO-C-41", "PO-C-42"]], "stamped + measured join one group")
+		got = []
+		for mb in ("Purchase Category", "Cost Center"):
+			w = cc_world(measure_by=mb)
+			order(w, "PO-C-43", 150000, T0, cost_center=CCY, route_basis="Cost Center", md_line_used=120000.0)
+			p = one(F(w), "R36")
+			got.append((p["line"], p["level"]))
+		eq(got, [(120000.0, "Serious")] * 2, "a stamped order keeps its stamped line in both views")
+	test("CC stamped orders keep their line and group with measured ones", t_stamped)
+
+	def t_history():
+		ch = T0 + 10 * DAY
+		w = cc_world({CCX: [(CC_SET, 100000.0), (ch, 200000.0)]})
+		order(w, "PO-C-51", 150000, T0, cost_center=CCX)
+		order(w, "PO-C-52", 150000, ch + DAY, supplier=S2, cost_center=CCX)
+		eq([p["orders"] for p in pts(F(w), "R36")], [["PO-C-51"]], "before the change on 1 lakh, after it on 2 lakh")
+		check("from 01-09-2026 to " in one(F(w), "R36")["line_used"], one(F(w), "R36")["line_used"])
+		w = cc_world({CCX: [(CC_SET, 100000.0)]})
+		order(w, "PO-C-53", 150000, CC_SET - 10 * DAY, cost_center=CCX)  # sent before the first line (Q2)
+		p = one(F(w), "R36")
+		check(p["line"] == 100000.0 and "It was set on 01-09-2026, after this order was sent." in p["line_used"], p["line_used"])
+	test("CC lines by date: a change splits orders at its time; the first line holds for older orders", t_history)
+
+	def t_r45():
+		w = cc_world({CCX: [(CC_SET, 100000.0), (T0, 500000.0), (T0 + 2 * DAY, 100000.0)]})
+		order(w, "PO-C-61", 300000, T0 + DAY, cost_center=CCX)
+		p = one(F(w), "R45")
+		eq((p["level"], p["orders"], p["cost_center"], p["limit"]["category"]), ("Serious", ["PO-C-61"], CCX, CCX), "raised and set back")
+		check("cost centre WTP - BBPL" in p["summary"], p["summary"])
+		w = cc_world()
+		order(w, "PO-C-62", 300000, T0, cost_center=CCX)
+		eq(pts(F(w), "R45"), [], "a first line is setup, not a change")
+	test("CC R45: a cost-centre line raised and set back with an order between = Serious", t_r45)
+
+	def t_limits():
+		w = cc_world()
+		order(w, "PO-C-71", 50000, T0, cost_center=CCX)
+		eq([l["category"] for l in F(w)["limits"]], [CCY, CCX], "every cost centre with a line")
+		eq([l["category"] for l in F(dict(w, cost_center=CCX))["limits"]], [CCX], "the chosen one only")
+		w.update(cc_md_gaps=[{"cat": CCX, "from": None, "to": T0 + DAY, "why": "unreadable"}], rule_history={})
+		g = F(w)["gaps"]
+		check(len(g) == 1 and "cost centre WTP - BBPL" in g[0], g)
+		check(any("do not fit" in x for x in F(dict(w, measure_by=None))["gaps"]), "control: the band-fit check runs in the default view")
+	test("CC limits card lists cost centres; gaps name the cost centre; no band-fit check", t_limits)
+
+	def t_r38_r32():
+		def w2(mb):
+			w = cc_world(measure_by=mb)
+			order(w, "PO-C-81", 60000, T0, cost_center=CCX)
+			order(w, "PO-C-82", 60000, T0 + DAY, cost_center=CCY)
+			order(w, "PO-C-83", 800000, T0 + 5 * DAY, supplier=S2, category="Coal", cost_center=CCX, approval_rule="Coal-Under 30L")
+			return F(w)
+		a, b = w2("Purchase Category"), w2("Cost Center")
+		r38 = lambda res: dump([p for p in res["points"] if p["checks"][0].startswith("R38")])  # noqa: E731
+		check(r38(a) != "[]" and r38(a) == r38(b), "R38 findings differ between views")
+		marks = lambda res: [m for r in res["ranked"] for m in r["marks"] if "needs the MD only from" in m]  # noqa: E731
+		check(marks(a) and not marks(b), (marks(a), marks(b)))
+	test("CC R38 the same in both views; the R32 'needs the MD only from' mark left out", t_r38_r32)
+
+	def t_empty():
+		w = cc_world({})
+		order(w, "PO-C-91", 900000, T0, cost_center=CCX)
+		res = F(w)
+		check(res["points"] == [] and res["ranked"] == [] and res["note"] == rules.NO_CC_LINES, res)
+	test("CC empty master: no finding, one note", t_empty)
+
+	def t_r44():
+		old = datetime(2026, 8, 1, 10)  # approved over 60 days before the world's today
+		got = {}
+		for mb in ("Purchase Category", "Cost Center"):
+			w = cc_world(measure_by=mb)
+			order(w, "PO-C-81", 60000, old, cost_center=CC_NONE)  # under the Store line; its cost centre has no line
+			order(w, "PO-C-82", 700000, old, supplier=S2, cost_center=CC_NONE)  # over the Store line
+			order(w, "PO-C-83", 150000, old, supplier=S3, cost_center=CCX, route_basis="Cost Center", md_line_used=100000.0)
+			got[mb] = {p["orders"][0]: p["line"] for p in pts(F(w), "R44")}
+		eq(got["Cost Center"], got["Purchase Category"], "R44 the same in both views")
+		eq(set(got["Cost Center"]), {"PO-C-82", "PO-C-83"}, "a no-line cost centre does not make an order under its category line count")
+		eq(got["Cost Center"]["PO-C-83"], 100000.0, "a stamped order on its recorded line")
+	test("CC R44 measures an order on the line it went through: no flood from cost centres with no line", t_r44)
+
+	def t_stretch():
+		w = cc_world({CCX: [(CC_SET, 100000.0), (T0 + DAY, 50000.0), (T0 + 2 * DAY, 100000.0)]})
+		order(w, "PO-C-71", 80000, T0, cost_center=CCX)
+		order(w, "PO-C-72", 80000, T0 + 3 * DAY, cost_center=CCX)  # same line, a later stretch of it
+		eq([x["orders"] for x in pts(F(w), "R30")], [], "two stretches of the same line are never one group")
+		w = cc_world({CCX: [(CC_SET, 100000.0), (T0 + DAY, 50000.0), (T0 + 2 * DAY, 100000.0)]})
+		order(w, "PO-C-73", 80000, T0 + 3 * DAY, cost_center=CCX)
+		order(w, "PO-C-74", 80000, T0 + 4 * DAY, cost_center=CCX, route_basis="Cost Center", md_line_used=100000.0)
+		eq([x["orders"] for x in pts(F(w), "R30")], [["PO-C-73", "PO-C-74"]], "a stamped order joins the stretch it was sent in")
+	test("CC a split group keeps to one stretch of a cost centre's line", t_stretch)
+
+	def t_onoff():
+		w = cc_world({CCX: [(CC_SET, 100000.0), (T0, None), (T0 + 20 * DAY, 100000.0)]})
+		order(w, "PO-C-75", 50000, T0 + 25 * DAY, cost_center=CCX)
+		off, on = pts(F(w), "R45")
+		check("switched off or removed" in off["summary"] and "every order there needs the MD" in off["summary"], off["summary"])
+		check("A line of ₹1,00,000 was set" in on["summary"] and "had no line" in on["summary"], on["summary"])
+		eq((on["level"], on["orders"]), ("Note", []), "a line set and kept is a Note with no order")
+		check(not any(x in p["summary"] for p in (off, on) for x in ("raised from", "lowered from", "₹0")), (off["summary"], on["summary"]))
+		w = cc_world({CCX: [(CC_SET, 100000.0), (T0, None), (T0 + 2 * DAY, 100000.0)]})
+		check("It was set again at ₹1,00,000" in one(F(w), "R45")["summary"], one(F(w), "R45")["summary"])
+		w = cc_world({CCX: [(CC_SET, None), (T0, 500000.0), (T0 + 2 * DAY, None)]})
+		order(w, "PO-C-76", 300000, T0 + DAY, cost_center=CCX)
+		p = one(F(w), "R45")
+		check(p["level"] == "Serious" and p["orders"] == ["PO-C-76"] and "switched off again" in p["summary"]
+			and "1 order(s) under the new line" in p["summary"], p["summary"])
+	test("CC R45: a line switched off or set again is said so, not 'lowered to / raised from ₹0'", t_onoff)
+
+	def t_zero_fold():
+		w = cc_world({CCX: [(CC_SET, None), (T0, 0.0)]})  # no line, then a line of ₹0
+		order(w, "PO-C-77", 50000, T0 + DAY, cost_center=CCX)
+		res = F(w)
+		p = one(res, "R36")
+		check("needs the MD" in p["summary"] and "it has no line" not in p["summary"], p["summary"])
+		eq(pts(res, "R45"), [], "₹0 by no line and by a line of ₹0 is one stretch, not a change")
+	test("CC no line and a ₹0 line back to back are said as ₹0, not as 'no line'", t_zero_fold)
+
+	def t_r32_went():
+		def w2(mb):
+			w = cc_world(measure_by=mb)
+			for i in range(3):
+				order(w, f"PO-C-9{i}", 150000, T0 + i * DAY, cost_center=CC_NONE)
+			for i in range(3, 5):  # still in approval, under the Store line: they will not reach the MD
+				order(w, f"PO-C-9{i}", 100000, T0 + i * DAY, cost_center=CC_NONE, docstatus=0)
+			return [{k: v for k, v in r.items() if k != "marks"} for r in F(w)["ranked"]]
+		a, b = w2("Purchase Category"), w2("Cost Center")
+		check(a and any(r["kind"] == "supplier" and r["d90"] == 650000 for r in a), a)
+		eq(b, a, "the ranked list adds up the same orders in both views")
+	test("CC R32 counts an order on the line it went through, as the category view does", t_r32_went)
+
+	def t_pool():
+		w = cc_world({CCX: [(CC_SET, 100000.0), (T0, 500000.0), (T0 + 2 * DAY, 100000.0)]})
+		order(w, "PO-C-78", 300000, T0 + DAY, cost_center=CCX, route_basis="Cost Center", md_line_used=500000.0)
+		eq(one(F(w), "R45")["orders"], ["PO-C-78"], "an order sent the Cost Center way on the raised line counts")
+		w = world()
+		order(w, "PO-C-79", 300000, T0, cost_center=CCX, route_basis="Cost Center", md_line_used=500000.0)
+		check(all("PO-C-79" not in [m["name"] for m in p["limit"]["marks"]] for p in pts(F(w), "R45")), "category pools leave it out")
+	test("CC R45 pool: a Cost Center way order counts on its cost centre's line, never on a category's", t_pool)
+
+
 # -- Part B: the report on the demo database, through the real import path; everything rolled back --
 MOD = "trustbit_ethanol.ts_gate_entry.report.ts_order_watch.ts_order_watch"
 RULES_MOD = "trustbit_ethanol.ts_gate_entry.ts_order_watch_rules"
@@ -1041,6 +1263,7 @@ def part_b(check, writes=True):
 			_md_only(check, made)
 			_page(check, ow, made)
 			_confidential(check, ow, made)
+			_cost_center(check, ow, made)
 		else:
 			po = _confidential_po()
 			check("B4 dry run: a confidential order to test with", True, po.name if po else "none on this site")
@@ -1102,13 +1325,13 @@ def _roles_and_lines(check, ow):
 		f"{len(got)} of {len(orders)} loaded orders MD-approved; differ: {sorted(got ^ hand)[:5]}")
 	keys = {"today", "from_date", "to_date", "lines", "orders", "items", "mr_items", "logs", "rule_steps", "receipts",
 		"gate_first", "allowance_edits", "allowance_now", "stock_allowance", "item_receipts", "line_history", "rule_history",
-		"history_gaps", "change_roles", "cc_line_history"}
+		"history_gaps", "change_roles", "cc_line_history", "measure_by", "cost_center", "cc_md_history", "cc_md_gaps"}
 	check("B3 the loader gives exactly the contract keys", set(data) == keys, str(sorted(set(data) ^ keys)))
 
 
 def _limits_by_date(check, ow):
 	"""B7 (limits by date, 20 Nov): the limits rebuilt from this site's own change record. Read-only."""
-	data = ow.load({"from_date": add_days(today(), -365), "to_date": today()})
+	data = ow.load({"from_date": add_days(today(), -365), "to_date": today(), "measure_by": "Purchase Category"})
 	hist, lines, orders = data["line_history"], data["lines"], data["orders"]
 	ends = {c: {k: v[-1]["line"] for k, v in h.items()} for c, h in hist.items()}
 	wrong = sorted(c for c in set(ends) | set(lines) if ends.get(c, {}) != (lines.get(c) or {"md": None, "pm": None}))
@@ -1233,10 +1456,10 @@ def _md_only(check, made):
 
 
 PAGE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "page", "order_watch")
-PAGE_KEYS = {"from_date", "to_date", "company", "companies", "limits", "gaps", "last_line", "money", "findings", "ranked"}
-FINDING_KEYS = {"level", "kind", "kinds", "review_line", "summary", "supplier", "company", "line", "total", "over_by", "facts",
+PAGE_KEYS = {"from_date", "to_date", "company", "measure_by", "cost_center", "cost_centers", "note", "companies", "limits", "gaps", "last_line", "money", "findings", "ranked"}
+FINDING_KEYS = {"level", "kind", "kinds", "review_line", "summary", "supplier", "company", "cost_center", "line", "total", "over_by", "facts",
 	"orders", "line_used", "limit"}
-ORDER_KEYS = {"name", "supplier", "entered_at", "po_date", "value", "items", "request", "entered_by", "approved_by",
+ORDER_KEYS = {"name", "supplier", "cost_center", "entered_at", "po_date", "value", "items", "request", "entered_by", "approved_by",
 	"approved_at", "status", "received", "line", "routed_at"}
 
 
@@ -1352,8 +1575,109 @@ def _confidential(check, ow, made):
 		frappe.set_user("Administrator")
 
 
+def _cost_center(check, ow, made):
+	"""B8 (measure by cost centre, 6 Dec 2026): the master rebuilt by date, the page and table in the new view, its
+	refusals, and an empty master. Every write rolled back."""
+	from collections import Counter
+	from frappe.desk.query_report import run as run_report
+
+	span = {"from_date": add_days(today(), -90), "to_date": today()}
+	master = frappe.get_all("TS PO Cost Center Limit", fields=["name", "cost_center", "md_approval_from", "is_active"])
+	runs = ow._cc_history()[0]
+	want = {r.cost_center: flt(r.md_approval_from) if r.is_active else None for r in master}
+	check("B8 the rebuilt cost-centre lines end at today's master", {c: r[-1]["line"] for c, r in runs.items()} == want,
+		f"{len(runs)} cost centres")
+	row = next((r for r in master if r.is_active), None)
+	frappe.db.savepoint("owcc")
+	try:
+		if row:  # made 30 days ago (inside the rollback), then edited now: the edit is read from its Version row
+			frappe.db.sql("UPDATE `tabTS PO Cost Center Limit` SET creation = %s WHERE name = %s", (add_days(today(), -30), row.name))
+			doc = frappe.get_doc("TS PO Cost Center Limit", row.name)
+			doc.md_approval_from = flt(row.md_approval_from) + 12345
+			doc.save(ignore_permissions=True)
+			run = ow._cc_history()[0][row.cost_center]
+			check("B8 a line edited now: the old line before the edit, the new one after", len(run) == 2
+				and run[0]["line"] == flt(row.md_approval_from) and run[1]["line"] == flt(row.md_approval_from) + 12345
+				and run[1]["from"] is not None, f"{row.cost_center}: {[e['line'] for e in run]}")
+		else:
+			check("B8 a line edited now: the old line before the edit, the new one after", True, "skipped: no active line")
+	finally:
+		frappe.db.rollback(save_point="owcc")
+	u, cc = _user("ccmd", ["MD"], made), None
+	frappe.set_user(u)
+	try:
+		page = ow.get_page_data(measure_by="Cost Center", **span)
+		found = page["findings"]
+		lv = Counter((f["kind"], f["level"]) for f in found)
+		check("B9 page data by cost centre: the choice echoed, cost-centre limits, a cost centre on every finding",
+			page["measure_by"] == "Cost Center" and not page["note"] and {l["category"] for l in page["limits"]} <= set(runs)
+			and all("cost_center" in f for f in found), f"{len(found)} findings {dict(lv)}")
+		ccs = Counter(o["cost_center"] for f in found for o in f["orders"] if o["cost_center"])
+		cc = ccs.most_common(1)[0][0] if ccs else None
+		if cc:
+			one = ow.get_page_data(measure_by="Cost Center", cost_center=cc, **span)
+			check("B9 with the Cost Center filter every order is on it and the limits card shows it alone",
+				all(o["cost_center"] == cc for f in one["findings"] for o in f["orders"]) and {l["category"] for l in one["limits"]} <= {cc},
+				f"{cc}: {len(one['findings'])} findings")
+		co = frappe.db.get_value("Cost Center", cc, "company") if cc else None
+		if co:
+			cos = ow.get_page_data(measure_by="Cost Center", company=co, **span)
+			mine = set(frappe.get_all("Cost Center", filters={"company": co}, pluck="name"))
+			check("B9 with the Company filter the limits card and limit findings name only that company's cost centres",
+				{l["category"] for l in cos["limits"]} <= mine and all(f.get("cost_center") in mine for f in cos["findings"] if f["kind"] == "limit"), f"{co}: {len(cos['limits'])} card(s)")
+		want = ow._default_measure_by()  # blank follows the PO approval switch (TS Settings)
+		same = [json.dumps(ow.get_page_data(measure_by=m, **span)["findings"], default=str, sort_keys=True) for m in (None, want)]
+		check("B9 a blank Measure by follows the PO approval setting on this site", same[0] == same[1]
+			and ow.get_page_data(**span)["measure_by"] == want, want)
+		switch = frappe.db.get_single_value("TS Settings", "ts_po_approval_basis")
+		for val, exp in (("", "Purchase Category"), ("Cost Center", "Cost Center"), ("Purchase Category", "Purchase Category")):
+			frappe.db.set_single_value("TS Settings", "ts_po_approval_basis", val)  # rolled back below
+			check(f"B9 setting '{val or 'blank'}' -> the page opens {exp}", ow.get_page_data(**span)["measure_by"] == exp, "")
+		frappe.db.set_single_value("TS Settings", "ts_po_approval_basis", switch or "")
+		for name, kw, bad in (("B10 an unknown Measure by is refused", {"measure_by": "Supplier"}, None),
+				("B10 an unknown cost centre is refused, its name escaped", {"cost_center": "<b>x</b>"}, "<b>")):
+			try:
+				ow.get_page_data(**kw, **span)
+				check(name, False, "not refused")
+			except frappe.ValidationError as e:
+				check(name, not bad or bad not in str(e), str(e)[:120])
+			finally:
+				frappe.clear_messages()
+		res = run_report("TS Order Watch", filters=dict(span, measure_by="Cost Center", cost_center=cc or ""))
+		col = next((c for c in res.get("columns") or [] if c.get("fieldname") == "cost_center"), {})
+		check("B11 Table / Export runs for the MD with both new filters; Cost Center is a plain text column",
+			col.get("fieldtype") == "Data" and bool(res.get("result")), f"{len(res.get('result') or [])} rows")
+	except Exception as e:  # noqa: BLE001 — the scenario reports any failure
+		check("B9 page data by cost centre", False, f"{type(e).__name__}: {str(e)[:200]}")
+	finally:
+		frappe.clear_messages()
+		frappe.set_user("Administrator")
+	u2 = _user("ccnomd", ["CEO", "System Manager"], made)
+	frappe.set_user(u2)
+	try:
+		ow.get_page_data(measure_by="Cost Center", cost_center=cc, **span)
+		check("B10 a user without MD is refused in the new view", False, "not refused")
+	except frappe.PermissionError as e:
+		check("B10 a user without MD is refused in the new view", str(e) == REFUSAL, str(e)[:120])
+	finally:
+		frappe.clear_messages()
+		frappe.set_user("Administrator")
+	frappe.db.savepoint("owcc")
+	try:
+		frappe.db.sql("DELETE FROM `tabTS PO Cost Center Limit`")
+		frappe.set_user(u)
+		page = ow.get_page_data(measure_by="Cost Center", **span)
+		check("B12 empty master: the Cost Center view gives the note and no finding",
+			page["note"] == ow.rules.NO_CC_LINES and not page["findings"] and not page["limits"], page["note"])
+	finally:
+		frappe.set_user("Administrator")
+		frappe.db.rollback(save_point="owcc")
+	check("B12 the master is whole again after the rollback", frappe.db.count("TS PO Cost Center Limit") == len(master), "")
+
+
 def run():
 	part_a()
+	part_a_cc()
 	n_a = len(RESULTS)
 	if os.environ.get("OW_PART_A_ONLY") == "1" or frappe is None:
 		print("part B: not run (Part A only)")

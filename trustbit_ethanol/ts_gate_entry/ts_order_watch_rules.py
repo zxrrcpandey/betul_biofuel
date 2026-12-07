@@ -4,7 +4,12 @@ rupees (base_grand_total); people appear by role only: account ids are compared 
 
 Limits by date (20 Nov 2026): an order is measured against the approval limit in force when it was last sent
 for approval, not against today's. history() rebuilds the rule table of any day from today's rows, their change
-record and the deleted rules."""
+record and the deleted rules.
+
+Measure by cost centre (6 Dec 2026, data["measure_by"] == "Cost Center"): an order not routed the Cost Center way
+is measured on the MD line its header cost centre had in TS PO Cost Center Limit when it was sent for approval
+(rebuilt the same way); a cost centre with no line, or a line switched off or deleted, has ₹0: every order needs
+the MD. The default view is unchanged."""
 
 import re
 from collections import Counter, defaultdict
@@ -27,13 +32,17 @@ STEP_TABLE = "approval_steps"
 RULE_FIELDS = {"purchase_category": "cat", "min_amount": "low", "max_amount": "high", "is_active": "on"}
 PAD, MARKS_CAP = 14 * DAY, 200  # the limit chart: days shown around a change, and the most order marks sent
 FOLD = timedelta(minutes=5)  # a shorter stretch in which no order was sent for approval is not shown as a limit
+NO_CC_LINES = "No cost centre has a line yet, so there is nothing to measure."
+NOLINE = {"from": None, "line": 0.0, "by": None, "seg": ("cc", 0.0), "noline": True}  # a cost centre with no line
 
 
 def find_points(data):
 	w = _Watch(data)
 	found = w.r30() + w.r29() + w.r31() + w.r35() + w.r36() + w.r39()
 	found += w.r30("pm", "R38/R30") + w.r29("pm", "R38/R29") + w.r35("pm", "R38/R35")
-	points = _merge(found) + w.r41() + w.r42() + w.r43() + w.r44() + w.r45()
+	if w.by_cc and not w.cc_md:  # no cost centre has ever had a line: nothing to measure against
+		return {"points": [], "ranked": [], "limits": [], "gaps": [], "note": NO_CC_LINES}
+	points = _merge(found) + w.none_cards + w.r41() + w.r42() + w.r43() + w.r44() + w.r45()
 	for p in points:
 		p["extra_rows"].append(_(LAST_LINE))
 	points.sort(key=lambda p: (LEVELS.index(p["level"]), -(p["over_by"] or 0)))
@@ -350,10 +359,19 @@ class _Watch:
 				# sorting and the 7-day windows stay on the entry time; the route time only picks the limit
 				o["routed"], o["amt"] = routed(o, self.logs.get(o["name"]))
 				self.orders[o["name"]] = o
-		sent, cc_sent = defaultdict(list), defaultdict(list)
+		sent, cc_sent, at_cc = defaultdict(list), defaultdict(list), defaultdict(list)
 		for o in self.orders.values():
 			o["cc"] = bool(o.get("route_basis"))  # 5 Dec 2026: routed the Cost Center way
 			(cc_sent if o["cc"] else sent)[o.get("category")].append(o["routed"])
+			at_cc[o.get("cost_center")].append(o["routed"])
+		self.by_cc, self.cc_md, self.none_cards = data.get("measure_by") == "Cost Center", {}, []
+		if self.by_cc:  # each cost centre's MD line through time; no line (None) is ₹0, mapped before the fold
+			for c, run in (data.get("cc_md_history") or {}).items():
+				# seg: the line and the start of its stretch, so a group never joins two stretches of the same line
+				run = [dict(e, line=_f(e["line"]), noline=e["line"] is None, seg=("cc", _f(e["line"]), e.get("from")))
+					for e in run or []]
+				if run:
+					self.cc_md[c] = _fold(run, at_cc[c])
 		self.hist = {c: {k: _fold(run, sent[c]) for k, run in h.items()} for c, h in hist.items()}
 		cc_hist = self.cc_hist = {c: {k: _fold(run, cc_sent[c]) for k, run in h.items()}
 			for c, h in (data.get("cc_line_history") or {}).items()}
@@ -362,8 +380,16 @@ class _Watch:
 				line = _f(o.get("md_line_used"))
 				o["e"] = {"md": {"from": None, "line": line, "by": None, "seg": ("cc", line)},
 					"pm": entry_at(cc_hist, o.get("category"), "pm", o["routed"])}
+				c = o.get("cost_center")
+				if self.by_cc and c in self.cc_md:  # the stretch of its cost centre's line it was sent in, when the line agrees
+					e = entry_at({c: {"md": self.cc_md[c]}}, c, "md", o["routed"])
+					if e and e["line"] == line:
+						o["e"]["md"]["seg"] = e["seg"]
 			else:
 				o["e"] = {k: entry_at(self.hist, o.get("category"), k, o["routed"]) for k in ("md", "pm")}
+				if self.by_cc:  # measured on its cost centre's line; its category line is kept for R36
+					c, o["lens"], o["e"]["cat_md"] = o.get("cost_center"), True, o["e"]["md"]
+					o["e"]["md"] = entry_at({c: {"md": self.cc_md[c]}}, c, "md", o["routed"]) if c in self.cc_md else NOLINE
 		self.sorted = sorted(self.orders.values(), key=_key)
 		self.rows, self.by_mri, self.amt = defaultdict(list), defaultdict(list), {}
 		for r in data.get("items") or []:
@@ -391,13 +417,27 @@ class _Watch:
 	def grp(self, o, key="md"):
 		"""What a split group shares besides the supplier: the category, or for an order routed the Cost Center way
 		its cost centre (MD line) / its category on the Cost Center rules (review line)."""
+		if o.get("lens") and key == "md":
+			return _("Cost Center {0}").format(o.get("cost_center"))
 		if not o.get("cc"):
 			return o.get("category")
 		return _("Cost Center {0}").format(o.get("cost_center")) if key == "md" else _("{0}, Cost Center way").format(o.get("category"))
 
 	def used(self, o, key):
 		"""The limit an order was measured against, said in words; only where the category's limit ever changed.
-		An order routed the Cost Center way: always, naming its cost centre."""
+		An order routed the Cost Center way, or measured by cost centre: always, naming its cost centre."""
+		if o.get("lens") and key == "md":
+			e, c = o["e"]["md"], o.get("cost_center") or _("(blank)")
+			if e.get("noline"):
+				return _("Cost centre {0} had no line when the order was sent for approval, so every order there needs the MD.").format(c)
+			run = self.cc_md.get(o.get("cost_center")) or [e]
+			k = next((i for i, x in enumerate(run) if x is e), len(run) - 1)
+			end = run[k + 1]["from"] if k + 1 < len(run) else None
+			amount = _("₹0 (every order needs the MD)") if not e["line"] else "₹" + _inr(e["line"])
+			text = _("MD line used: {0}, the line of cost centre {1} in force {2}.").format(amount, c, _period(e, end))
+			if e["from"] is None and e.get("since") and o["routed"] < _dt(e["since"]):
+				text += " " + _("It was set on {0}, after this order was sent.").format(_dt(e["since"]).strftime("%d-%m-%Y"))
+			return text
 		if o.get("cc") and key == "md":
 			return _("MD line used: ₹{0}, the line of cost centre {1} when the order was sent for approval.").format(
 				_inr(o["e"]["md"]["line"]), o.get("cost_center")) if o.get("route_basis") == "Cost Center" else _(
@@ -405,22 +445,23 @@ class _Watch:
 				o.get("cost_center") or _("(blank)"))
 		# a Cost Center way order's review line comes from the Cost Center rules' history (see __init__)
 		src = self.cc_hist if o.get("cc") else self.hist
-		run, e = (src.get(o.get("category")) or {}).get(key) or [], o["e"][key]
+		run, e = (src.get(o.get("category")) or {}).get("md" if key == "cat_md" else key) or [], o["e"][key]
 		if len(run) < 2 or e is None or e["line"] is None:
 			return None
 		k = next(i for i, x in enumerate(run) if x is e)
 		end = run[k + 1]["from"] if k + 1 < len(run) else None
-		text = _("{0} used: ₹{1}, the {2} limit in force {3}.").format(_("MD line") if key == "md" else _("Review line"),
+		text = _("{0} used: ₹{1}, the {2} limit in force {3}.").format(_("MD line") if key in ("md", "cat_md") else _("Review line"),
 			_inr(e["line"]), o.get("category"), _period(e, end))
 		if end is not None:
 			now = run[-1]["line"]
 			text += " " + (_("Today's limit is ₹{0}.").format(_inr(now)) if now is not None else _("Today there is no such limit."))
 		return text
 
-	def without_md(self, o):
+	def without_md(self, o, went=False):
 		"""Not approved by the MD and not on its way there: an order still in approval at or over the line will
-		reach the MD; a submitted one at or over it without the MD (R36) still counts."""
-		line = self.line(o)
+		reach the MD; a submitted one at or over it without the MD (R36) still counts. went: on the line the order
+		went through (in the cost centre view, its category line), for the ranked list that is added up by category."""
+		line = self.line(o, "cat_md" if went and o.get("lens") else "md")
 		return not o.get("md_approved") and (line is None or o["v"] < line or o.get("docstatus") == 1)
 
 	def in_window(self, at):
@@ -473,6 +514,7 @@ class _Watch:
 		sups = _suppliers(members)
 		p = {"checks": [check], "level": level, "summary": summary, "supplier": sups.pop() if len(sups) == 1 else None,
 			"company": ", ".join(sorted({o.get("company") or "" for o in members} - {""})),
+			"cost_center": ", ".join(sorted({o.get("cost_center") or "" for o in members} - {""})),
 			"category": members[0].get("category") if members else None, "line": line, "total": total,
 			"over_by": max(0.0, total - line) if line is not None and total is not None else 0.0,
 			"orders": names or [o["name"] for o in members], "tie": tie, "facts_against": [], "extra_rows": [],
@@ -673,7 +715,7 @@ class _Watch:
 
 	# -- approval gaps --
 	def r36(self):
-		out = []
+		out, cards = [], defaultdict(list)
 		for o in self.sorted:
 			line = self.line(o)
 			if o.get("docstatus") != 1 or not _live(o) or o.get("md_approved") or line is None or o["v"] < line \
@@ -688,9 +730,26 @@ class _Watch:
 				causes.append(_("raised after approval: {0} at submission, {1} now").format(_inr(sub * conv), _inr(o["v"])))
 			if not any(l.get("action") == "Final Approved" for l in self.logs.get(o["name"]) or []):
 				causes.append(_("submitted outside the approval chain: no final approval in its log"))
+			level, cat = "Serious", o["e"].get("cat_md")
+			if o.get("lens"):  # user's decision 6 Dec 2026: kept to its category rules of the day = To check
+				cat_line = None if cat is None or cat["line"] is None else _f(cat["line"])
+				if cat_line is None or o["v"] < cat_line:
+					level = "To check"
+					causes.append(_("sent the Purchase Category way, under the {0} MD line of ₹{1} then: the MD was not needed under the rules of that day").format(
+						o.get("category"), _inr(cat_line)) if cat_line is not None else _(
+						"sent the Purchase Category way; the {0} limits had no MD line then: the MD was not needed under the rules of that day").format(o.get("category")))
+				if line == 0:  # one card per cost centre with no line (user's decision 6 Dec 2026)
+					cards[o.get("cost_center") or ""].append((o, level))
+					continue
 			summary = _("{0} for {1} is {2}, at or over the line of {3}, and has no MD approval.").format(
 				o["name"], o.get("supplier"), _inr(o["v"]), _inr(line))
-			out.append(self.single("R36", "Serious", o, line, summary, "; ".join(causes) or _("no cause shows in the order's record"), key="md"))
+			out.append(self.single("R36", level, o, line, summary, "; ".join(causes) or _("no cause shows in the order's record"), key="md"))
+		for c in sorted(cards, key=str):
+			run, kept = [o for o, lv in cards[c]], sum(1 for o, lv in cards[c] if lv != "Serious")
+			summary = _("Every order on cost centre {0} needs the MD{1}: {2} order(s), ₹{3} together, have no MD approval.").format(
+				c or _("(blank)"), _(" (it has no line)") if all(o["e"]["md"].get("noline") for o in run) else "", len(run), _inr(_sum(run)))
+			tie = _("{0} of them kept to the Purchase Category rules of that day: the MD was not needed then").format(kept) if kept else ""
+			self.none_cards.append(self.point("R36", "To check" if kept == len(run) else "Serious", run, 0.0, _sum(run), summary, tie, key="md"))
 		return out
 
 	def r39(self):
@@ -814,7 +873,10 @@ class _Watch:
 	def r44(self):
 		out = []
 		for o in self.sorted:
-			line = self.line(o)
+			# measured on the line it really went through: in the cost centre view, an order not routed the Cost
+			# Center way keeps its category line (a cost centre with no line would make every old order count)
+			key = "cat_md" if o.get("lens") else "md"
+			line = self.line(o, key)
 			start = _dt(o.get("approved_date")) or o["at"]
 			if o.get("docstatus") != 1 or o.get("status") in CLOSED or _f(o.get("per_received")) > 0 or line is None \
 					or o["v"] < line or (self.today - start.date()).days <= 60:
@@ -831,15 +893,22 @@ class _Watch:
 						break
 			summary = _("{0} for {1} ({2}) was approved {3} days ago; nothing has been received and it is still open.").format(
 				o["name"], o.get("supplier"), _inr(o["v"]), (self.today - start.date()).days)
-			out.append(self.single("R44", "To check" if rep else "Note", o, line, summary, rep, key="md"))
+			out.append(self.single("R44", "To check" if rep else "Note", o, line, summary, rep, key=key))
 		return out
 
 	# -- the limits themselves --
+	def runs(self):
+		"""The MD line of each category through time; in the cost centre view, of each cost centre (the chosen one only)."""
+		if self.by_cc:
+			only = self.data.get("cost_center")
+			return {c: run for c, run in self.cc_md.items() if not only or c == only}
+		return {c: h.get("md") or [] for c, h in self.hist.items()}
+
 	def limits(self):
-		"""Per category: the stretches of its MD limit that touch the selected dates, oldest first."""
-		out = []
-		for cat in sorted(self.hist, key=str):
-			run, rows, changed = self.hist[cat].get("md") or [], [], 0
+		"""Per category (or cost centre): the stretches of its MD limit that touch the selected dates, oldest first."""
+		out, runs = [], self.runs()
+		for cat in sorted(runs, key=str):
+			run, rows, changed = runs[cat], [], 0
 			for k, e in enumerate(run):
 				end = run[k + 1]["from"] if k + 1 < len(run) else None
 				if (end is None or end > self.lo) and (e["from"] is None or e["from"] < self.hi):
@@ -852,16 +921,18 @@ class _Watch:
 		"""Where the record of the limits is not whole AND an order of the selected dates falls in it: plain
 		sentences, never a guess. Two signs: a stretch the change record does not cover, and an order whose
 		amount does not fit the rebuilt band of the rule it was given."""
-		out, mine = [], [o for o in self.sorted if _live(o) and self.in_window(o["at"]) and not o["cc"]]
+		cc = self.by_cc  # the cost centre view: the cost centres' record holes only (no rule bands are measured)
+		out, mine = [], [o for o in self.sorted if _live(o) and self.in_window(o["at"]) and (o.get("lens") if cc else not o["cc"])]
 		holes = defaultdict(list)
-		for g in self.data.get("history_gaps") or []:
+		for g in self.data.get("cc_md_gaps" if cc else "history_gaps") or []:
 			holes[g.get("cat") or ""].append((_dt(g.get("from")), _dt(g.get("to"))))
 		for cat in sorted(holes, key=str):
-			n = sum(1 for o in mine if o.get("category") == cat and any((a is None or o["routed"] >= a)
+			n = sum(1 for o in mine if o.get("cost_center" if cc else "category") == cat and any((a is None or o["routed"] >= a)
 				and (b is None or o["routed"] < b) for a, b in holes[cat]))
 			if n:
-				out.append(_("The record of the {0} limits is not complete: {1} order(s) of these dates were sent for approval in a time it does not cover, so the limit used for them may not be the one in force then.").format(cat, n))
-		table = self.data.get("rule_history")
+				out.append(_("The record of the {0} limits is not complete: {1} order(s) of these dates were sent for approval in a time it does not cover, so the limit used for them may not be the one in force then.").format(
+					_("cost centre {0}").format(cat) if cc else cat, n))
+		table = None if cc else self.data.get("rule_history")
 		if table is not None:
 			odd = []
 			for o in mine:
@@ -882,10 +953,10 @@ class _Watch:
 		limit at or under the old one) is one finding with the changes in between. A lowering put back to the same
 		limit within 7 days is one finding too (a short-lived change, not a raise). Any other change is its own.
 		Shown when the change, or its set-back, falls in the selected dates."""
-		out = []
+		out, runs = [], self.runs()
 		inside = lambda t: t is not None and self.lo <= t < self.hi  # noqa: E731
-		for cat in sorted(self.hist, key=str):
-			run, k = self.hist[cat].get("md") or [], 1
+		for cat in sorted(runs, key=str):
+			run, k = runs[cat], 1
 			while k < len(run):
 				old, new, j = run[k - 1]["line"], run[k]["line"], None
 				raised = old is not None and (new is None or new > old)
@@ -901,36 +972,49 @@ class _Watch:
 	def limit_point(self, cat, run, k, j, raised):
 		old, e, back = run[k - 1]["line"], run[k], run[j] if j is not None else None
 		new, at, end = e["line"], e["from"], back["from"] if back else None
-		pool = [o for o in self.sorted if o.get("category") == cat and _live(o) and not o["cc"]]
+		pool = [o for o in self.sorted if _live(o) and (o.get("cost_center") == cat if self.by_cc else o.get("category") == cat and not o["cc"])]
+		what = _("cost centre {0}").format(cat) if self.by_cc else cat
 		# between the two limits: at or over the old one, under the one of its own moment, and not seen by the MD
 		between = [o for o in pool if raised and not o.get("md_approved") and at <= o["routed"]
 			and (end is None or o["routed"] < end) and o["v"] >= old and (self.line(o) is None or o["v"] < self.line(o))]
 		rs = lambda v: "₹" + _inr(v)  # noqa: E731
 		if old is None:
 			way = "introduced"
-			text = _("An MD limit of {0} was set for {1} orders on {2}. Before that no {1} order needed the MD.").format(rs(new), cat, _when(at))
+			text = _("An MD limit of {0} was set for {1} orders on {2}. Before that no {1} order needed the MD.").format(rs(new), what, _when(at))
 		elif not raised:
 			way = "lowered"
-			text = _("The MD limit for {0} orders was lowered from {1} to {2} on {3}.").format(cat, rs(old), rs(new), _when(at)) + " " + (
-				_("It was put back to {0} on {1}. Orders sent for approval in between are measured against {2}.").format(rs(old), _when(end), rs(new))
-				if back else _("Orders sent for approval after that are measured against the new limit."))
+			if e.get("noline"):  # a cost centre's line switched off or removed: not "lowered to ₹0"
+				text = _("The line of {0} ({1}) was switched off or removed on {2}. From then every order there needs the MD.").format(
+					what, rs(old), _when(at)) + (" " + _("It was set again at {0} on {1}.").format(rs(old), _when(end)) if back else "")
+			else:
+				text = _("The MD limit for {0} orders was lowered from {1} to {2} on {3}.").format(what, rs(old), rs(new), _when(at)) + " " + (
+					_("It was put back to {0} on {1}. Orders sent for approval in between are measured against {2}.").format(rs(old), _when(end), rs(new))
+					if back else _("Orders sent for approval after that are measured against the new limit."))
 		else:
 			way = "removed" if new is None else "raised"
+			was_none = bool(run[k - 1].get("noline"))  # a line set where the cost centre had none: not "raised from ₹0"
 			if new is None:
-				text = _("The MD step was taken out of the {0} limits on {1}; the MD limit had been {2}.").format(cat, _when(at), rs(old))
+				text = _("The MD step was taken out of the {0} limits on {1}; the MD limit had been {2}.").format(what, _when(at), rs(old))
+			elif was_none:
+				text = _("A line of {0} was set for {1} on {2}. Before that it had no line, so every order there needed the MD.").format(
+					rs(new), what, _when(at))
 			else:
-				text = _("The MD limit for {0} orders was raised from {1} to {2} on {3}.").format(cat, rs(old), rs(new), _when(at))
+				text = _("The MD limit for {0} orders was raised from {1} to {2} on {3}.").format(what, rs(old), rs(new), _when(at))
 			if back:
-				text += " " + _("It was set back to {0} on {1}.").format(rs(back["line"]), _when(end))
-			if between:
-				text += " " + (_("In that time {0} order(s) at or over the old limit, {1} together, did not come to the MD.") if back
-					else _("Since then {0} order(s) at or over the old limit, {1} together, did not come to the MD.")).format(len(between), rs(_sum(between)))
+				text += " " + (_("The line was switched off again on {0}.").format(_when(end)) if back.get("noline")
+					else _("It was set back to {0} on {1}.").format(rs(back["line"]), _when(end)))
+			which = _("under the new line") if was_none else _("at or over the old limit")
+			if was_none and not back:
+				between = []  # a line set and kept: orders under it follow the rule from then on, they are not a finding
+			elif between:
+				text += " " + (_("In that time {0} order(s) {2}, {1} together, did not come to the MD.") if back
+					else _("Since then {0} order(s) {2}, {1} together, did not come to the MD.")).format(len(between), rs(_sum(between)), which)
 			else:
-				text += " " + (_("In that time no order at or over the old limit passed without the MD.") if back
-					else _("Since then no order at or over the old limit has passed without the MD."))
+				text += " " + (_("In that time no order {0} passed without the MD.") if back
+					else _("Since then no order {0} has passed without the MD.")).format(which)
 		level = "Note" if not between else "Serious" if back else "To check"
 		p = self.point("R45", level, between, None, _sum(between), text)
-		p.update(supplier=None, category=cat)
+		p.update(supplier=None, category=cat, **({"cost_center": cat} if self.by_cc else {}))
 		roles = self.data.get("change_roles") or {}
 		role = lambda x: (roles.get(x.get("by")) or _("Other")) if x and x.get("by") else None  # noqa: E731
 		same = bool(back and e.get("by") and e.get("by") == back.get("by"))
@@ -973,7 +1057,7 @@ class _Watch:
 			return []
 		to = self.to
 		fy, d30, d90 = date(to.year if to.month >= 4 else to.year - 1, 4, 1), to - 29 * DAY, to - 89 * DAY
-		pool = [o for o in self.sorted if _live(o) and self.without_md(o) and min(fy, d90) <= o["at"].date() <= to]
+		pool = [o for o in self.sorted if _live(o) and self.without_md(o, True) and min(fy, d90) <= o["at"].date() <= to]
 		entries, marks = defaultdict(list), defaultdict(list)
 		for o in pool:
 			entries[("supplier", o.get("supplier"))].append((o, o["v"]))
@@ -982,7 +1066,7 @@ class _Watch:
 			for mr in self.mrs(o):
 				entries[("request", mr)].append((o, sum(_f(r.get("base_net_amount")) for r in self.rows[o["name"]] if r.get("material_request") == mr)))
 			own, others = self.line(o), [l for c, l in mds.items() if c != o.get("category")]
-			if not o["cc"] and o["at"].date() >= d90 and own and others and min(others) <= o["v"] < own:  # Coal: its line is higher
+			if not o["cc"] and not self.by_cc and o["at"].date() >= d90 and own and others and min(others) <= o["v"] < own:  # Coal: its line is higher
 				marks[("supplier", o.get("supplier"))].append(_("{0} needs the MD only from {1}: {2} ({3})").format(
 					o.get("category"), _inr(own), o["name"], _inr(o["v"])))
 		for (kind, mr), rows in entries.items():
@@ -1019,7 +1103,7 @@ class _Watch:
 			if r.get("material_request") == mr and r.get("material_request_item")})
 		for mri in mris:
 			lines = [r for r in self.by_mri[mri] if _live(self.orders[r["po"]])]
-			if not all(self.without_md(self.orders[r["po"]]) for r in lines):
+			if not all(self.without_md(self.orders[r["po"]], True) for r in lines):
 				continue
 			qty, amt = sum(_f(r.get("stock_qty")) for r in lines), sum(_f(r.get("base_net_amount")) for r in lines)
 			want = _f((self.mr_items.get(mri) or {}).get("stock_qty"))
@@ -1045,6 +1129,8 @@ def _fold(run, sent):
 		brief = end is not None and end - e["from"] <= FOLD and not any(e["from"] <= t < end for t in sent)
 		if not brief and e["line"] != out[-1]["line"]:
 			out.append(e)
+		elif not brief and bool(e.get("noline")) != bool(out[-1].get("noline")):
+			out[-1] = dict(out[-1], noline=False)  # ₹0 by a line and by no line, back to back: said as ₹0, true of both
 	return out
 
 

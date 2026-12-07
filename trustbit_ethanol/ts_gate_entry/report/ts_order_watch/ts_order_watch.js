@@ -25,14 +25,29 @@ frappe.query_reports["TS Order Watch"] = {
 			fieldtype: frappe.model.can_read("Company") ? "Link" : "Data",
 			options: frappe.model.can_read("Company") ? "Company" : "",
 		},
+		{
+			fieldname: "measure_by",
+			label: __("Measure by"),
+			fieldtype: "Select",
+			// blank: the view follows the PO approval setting
+			options: [{ label: "", value: "" }, { label: __("By Purchase Category"), value: "Purchase Category" }, { label: __("By Cost Center"), value: "Cost Center" }],
+			default: "",
+		},
+		{
+			// as Company: a login that cannot read Cost Center gets a plain text box (the report checks the name)
+			fieldname: "cost_center",
+			label: __("Cost Center"),
+			fieldtype: frappe.model.can_read("Cost Center") ? "Link" : "Data",
+			options: frappe.model.can_read("Cost Center") ? "Cost Center" : "",
+		},
 	],
 	onload(report) {
-		// Runs after a link's values are set and before the first run. A company name never holds < or >:
-		// such a value (a crafted link) is dropped, as the print view writes filter values as they are.
-		const company = report.get_filter("company");
-		if (/[<>]/.test(company.get_value() || "")) {
-			return company.set_value("");
-		}
+		// Runs after a link's values are set and before the first run. A company or cost centre name never holds < or >;
+		// such a value is dropped.
+		["company", "cost_center"].forEach((name) => {
+			const box = report.get_filter(name);
+			if (/[<>]/.test(box.get_value() || "")) box.set_value("");
+		});
 	},
 	tree: true,
 	initial_depth: 0,

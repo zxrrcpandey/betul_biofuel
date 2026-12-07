@@ -36,7 +36,7 @@ const owCardsCard = (f, here) => {
 		<div class="ow-c-shell"><div class="ow-c-main ${fig ? "" : "is-plain"}"><div class="ow-c-text">
 			<div class="ow-c-top">${OW.pill(f.level)}<span class="ow-c-kic">${OW.kindIcon(f)}</span><h4>${OW.esc(OW.title(f))}</h4></div>
 			<div class="ow-c-say">${OW.esc(f.summary)}</div>
-			<div class="ow-c-meta">${sup ? `<b>${OW.esc(sup)}</b>` : ""}${f.company ? `<span>${OW.esc(f.company)}</span>` : ""}
+			<div class="ow-c-meta">${sup ? `<b>${OW.esc(sup)}</b>` : ""}${f.company ? `<span>${OW.esc(f.company)}</span>` : ""}${f.cost_center && f.kind !== "limit" ? `<span>${OW.esc(f.cost_center)}</span>` : ""}
 				${n || f.kind !== "limit" ? `<span>${OW.icon("table")}${OW.esc(n === 1 ? __("1 order") : __("{0} orders", [n]))}</span>` : ""}${when ? `<span>${OW.icon("clock")}${OW.esc(when)}</span>` : ""}</div>
 		</div>${fig}</div>${OW.toggle(f, owCardsLabel(f))}${OW.fold(f)}</div></article>`;
 };
