@@ -24,7 +24,23 @@ must be named by user) and the document owner (a creator always sees their own).
 import frappe
 from frappe import _
 
-MAIZE_COST_CENTER = "RM MAIZE/RICE/DORB - BBPL"
+_MAIZE_CC_CODE = "RM"
+_MAIZE_CC_FALLBACK = "RM MAIZE/RICE/DORB - BBPL"
+
+
+def maize_cost_center():
+    """Name of the maize raw-material cost center, found by its `cc_code` so a
+    rename of the cost center does not change which documents are confidential."""
+    return (frappe.db.get_value("Cost Center", {"cc_code": _MAIZE_CC_CODE}, "name")
+            or _MAIZE_CC_FALLBACK)
+
+
+def __getattr__(name):
+    # `from ...ts_confidential_po import MAIZE_COST_CENTER` keeps working and
+    # always returns the current name.
+    if name == "MAIZE_COST_CENTER":
+        return maize_cost_center()
+    raise AttributeError(name)
 _FLAG = "ts_confidential"
 
 # Platform-admin roles allowed on every confidential doctype.
@@ -176,10 +192,11 @@ def _doc_has_maize(doc):
     """True if the maize raw-material cost center appears on the PO/MR — the header
     `cost_center` OR any line-item `cost_center`. The header-only check missed POs
     that carry the maize CC only on a line item (audit 2 Jul 2026)."""
-    if getattr(doc, "cost_center", None) == MAIZE_COST_CENTER:
+    maize = maize_cost_center()
+    if getattr(doc, "cost_center", None) == maize:
         return True
     return any(
-        getattr(row, "cost_center", None) == MAIZE_COST_CENTER
+        getattr(row, "cost_center", None) == maize
         for row in (doc.get("items") or [])
     )
 
@@ -279,7 +296,7 @@ def backfill_confidential_flags():
                   AND COALESCE(p.`{flag}`, 0) = 0
                   AND (p.cost_center = %(cc)s OR c.cost_center = %(cc)s)
             """.format(dt=dt, child=child, flag=_FLAG),
-            {"cc": MAIZE_COST_CENTER},
+            {"cc": maize_cost_center()},
         )
         for name in names:
             frappe.db.set_value(dt, name, _FLAG, 1, update_modified=False)
