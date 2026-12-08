@@ -146,7 +146,7 @@ def main():
 	cc_rules = frappe.get_all("TS PO Approval Rule", filters={"for_cost_center_way": 1}, pluck="name")
 	check("12 Cost Center rules on the site", len(cc_rules) == 12, len(cc_rules))
 
-	company = frappe.db.get_value("Cost Center", "Mechanical + Services - BBPL", "company") or \
+	company = frappe.db.get_value("Cost Center", {"cc_code": "MEC"}, "company") or \
 		frappe.db.get_value("Company", {}, "name")
 	cc = frappe.db.get_value("Cost Center", {"is_group": 0, "company": company, "disabled": 0}, "name")
 	items = {c: (item_for(c) or [[None]])[0][0] for c in ("Store", "Capex", "Grain", "Coal")}
