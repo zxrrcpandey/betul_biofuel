@@ -1603,3 +1603,25 @@ def pr_after_delete_clear_token(doc, method=None):
 	frappe.db.set_value("TS Token", token_name, {
 		"purchase_receipt": "",
 	}, update_modified=False)
+
+	# Grain-deferred truck: the PO was put on the Gate Entry by the grain link step.
+	# Take it off again (as unlink_grain_po does) so Stores can link a PO afresh.
+	ge_name = frappe.db.get_value(
+		"TS Gate Entry", {"token_number": token_name, "docstatus": 1, "ts_po_deferred": 1}, "name"
+	)
+	if not ge_name:
+		return
+	ge = frappe.get_doc("TS Gate Entry", ge_name)
+	pr_pos = {row.purchase_order for row in doc.get("items") or [] if row.purchase_order}
+	if not ge.purchase_order or ge.purchase_order not in pr_pos:
+		return
+	old_po = ge.purchase_order
+	ge.po_list = []
+	ge.po_items = []
+	ge.purchase_order = None
+	ge.supplier_name = None
+	ge.flags.ignore_validate_update_after_submit = True
+	ge.flags.ignore_permissions = True
+	ge.save()
+	ge.add_comment("Comment", _("Grain PO {0} unlinked: GRN {1} was deleted by {2}.").format(
+		old_po, doc.name, frappe.session.user))
