@@ -1,0 +1,342 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 10:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "s_types",
+  "send_journal",
+  "c1",
+  "journal_from",
+  "s_pi",
+  "send_purchase_invoice",
+  "c_pi",
+  "purchase_invoice_from",
+  "s_cancel",
+  "send_cancellations",
+  "s_names",
+  "erp_may_create",
+  "supplier_group",
+  "c_names",
+  "stock_group",
+  "godown",
+  "s_preview",
+  "preview_on",
+  "preview_result",
+  "s_companies",
+  "companies",
+  "s_access",
+  "ip_allowlist",
+  "s_pc",
+  "last_contact",
+  "machine",
+  "program_version",
+  "last_contact_ip",
+  "c2",
+  "tally_reachable",
+  "open_companies",
+  "companies_checked_at",
+  "last_tally_problem",
+  "lease",
+  "lease_until",
+  "last_discovery",
+  "lists_requested_at",
+  "lists_read_at",
+  "lists_pending"
+ ],
+ "fields": [
+  {
+   "description": "Off: the Tally computer is told to wait. Nothing is sent.",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Sync switched on"
+  },
+  {
+   "fieldname": "s_types",
+   "fieldtype": "Section Break",
+   "label": "What is sent"
+  },
+  {
+   "fieldname": "send_journal",
+   "fieldtype": "Check",
+   "label": "Send journals and debit notes"
+  },
+  {
+   "fieldname": "c1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Only journals dated on or after this day. Blank: no journal is sent.",
+   "fieldname": "journal_from",
+   "fieldtype": "Date",
+   "label": "Journals from"
+  },
+  {
+   "fieldname": "s_pi",
+   "fieldtype": "Section Break",
+   "label": "Purchase Invoices"
+  },
+  {
+   "fieldname": "send_purchase_invoice",
+   "fieldtype": "Check",
+   "label": "Send Purchase Invoices"
+  },
+  {
+   "fieldname": "c_pi",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "purchase_invoice_from",
+   "fieldtype": "Date",
+   "label": "Purchase Invoices from",
+   "description": "Invoices dated before this day are not sent."
+  },
+  {
+   "fieldname": "s_cancel",
+   "fieldtype": "Section Break",
+   "label": "Cancellations"
+  },
+  {
+   "fieldname": "send_cancellations",
+   "fieldtype": "Check",
+   "label": "Cancel in Tally what is cancelled in ERP",
+   "description": "Off: a document cancelled in ERP after it reached Tally waits in Needs attention, to be cancelled in Tally by hand."
+  },
+  {
+   "fieldname": "s_names",
+   "fieldtype": "Section Break",
+   "label": "Names in Tally",
+   "description": "Read Tally's lists once, then ERP uses only names Tally has. Choose missing names on Tally Names."
+  },
+  {
+   "fieldname": "erp_may_create",
+   "fieldtype": "Check",
+   "label": "ERP may create missing suppliers, items and units in Tally"
+  },
+  {
+   "fieldname": "supplier_group",
+   "fieldtype": "Data",
+   "label": "Group in Tally for suppliers",
+   "description": "Empty = Sundry Creditors"
+  },
+  {
+   "fieldname": "c_names",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "stock_group",
+   "fieldtype": "Data",
+   "label": "Stock group in Tally for new items",
+   "description": "Empty = Primary"
+  },
+  {
+   "fieldname": "godown",
+   "fieldtype": "Data",
+   "label": "Godown in Tally",
+   "description": "Empty = Main Location"
+  },
+  {
+   "fieldname": "s_preview",
+   "fieldtype": "Section Break",
+   "label": "Check what would be sent",
+   "collapsible": 1,
+   "description": "A manager presses Check what would be sent and picks a type. ERP prepares every message of that type and keeps none; the counts and numbers by reason appear here in a minute or two."
+  },
+  {
+   "fieldname": "preview_on",
+   "fieldtype": "Datetime",
+   "label": "Last checked",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "preview_result",
+   "fieldtype": "Code",
+   "label": "What would be sent",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "s_companies",
+   "fieldtype": "Section Break",
+   "label": "Companies"
+  },
+  {
+   "description": "The Tally name must be written exactly as Tally shows it.",
+   "fieldname": "companies",
+   "fieldtype": "Table",
+   "label": "Companies",
+   "options": "TS Tally Sync Company"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "s_access",
+   "fieldtype": "Section Break",
+   "label": "Access"
+  },
+  {
+   "description": "Optional. One per line. Blank: any address.",
+   "fieldname": "ip_allowlist",
+   "fieldtype": "Small Text",
+   "label": "Internet addresses allowed for the Tally computer"
+  },
+  {
+   "fieldname": "s_pc",
+   "fieldtype": "Section Break",
+   "label": "Tally computer",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "last_contact",
+   "fieldtype": "Datetime",
+   "label": "Last contact",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "machine",
+   "fieldtype": "Data",
+   "label": "Computer and Windows user",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "program_version",
+   "fieldtype": "Data",
+   "label": "Program version",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_contact_ip",
+   "fieldtype": "Data",
+   "label": "Contact came from",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "c2",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "tally_reachable",
+   "fieldtype": "Check",
+   "label": "Tally answers",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "open_companies",
+   "fieldtype": "Small Text",
+   "label": "Companies open in Tally",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "companies_checked_at",
+   "fieldtype": "Datetime",
+   "label": "Companies checked at",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_tally_problem",
+   "fieldtype": "Small Text",
+   "label": "Problem",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lease",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Lease",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lease_until",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Lease until",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_discovery",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Last search",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lists_requested_at",
+   "fieldtype": "Datetime",
+   "label": "Lists asked for at",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lists_read_at",
+   "fieldtype": "Datetime",
+   "label": "Lists last read at",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lists_pending",
+   "fieldtype": "Long Text",
+   "label": "Lists being read",
+   "permlevel": 1,
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-16 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS Tally Sync Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "Accounts Manager",
+   "write": 1,
+   "create": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts User"
+  },
+  {
+   "read": 1,
+   "role": "System Manager",
+   "write": 1,
+   "create": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Accounts Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Accounts User"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

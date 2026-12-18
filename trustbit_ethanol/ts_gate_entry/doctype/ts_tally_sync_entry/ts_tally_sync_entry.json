@@ -1,0 +1,312 @@
+{
+ "actions": [],
+ "autoname": "TSYNC-.YY.-.#####",
+ "creation": "2026-12-15 10:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "reason",
+  "c1",
+  "reference_doctype",
+  "reference_name",
+  "action",
+  "posting_date",
+  "s_tally",
+  "company",
+  "tally_company",
+  "tally_voucher_type",
+  "tally_name",
+  "c2",
+  "tally_voucher_id",
+  "handed_out_at",
+  "answered_at",
+  "attempts",
+  "s_mark",
+  "marked_by",
+  "marked_on",
+  "c3",
+  "mark_note",
+  "possible_copy",
+  "unclear",
+  "check_after",
+  "lease",
+  "remote_id",
+  "body_hash",
+  "dedupe_key",
+  "release_amendment"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Ready\nWaiting\nSending\nChecking\nIn Tally\nAlready in Tally\nNeeds attention\nNot sent",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "c1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Document type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Document",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "options": "Create\nCancel",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Posting date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "s_tally",
+   "fieldtype": "Section Break",
+   "label": "Tally"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tally_company",
+   "fieldtype": "Data",
+   "label": "Company in Tally",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tally_voucher_type",
+   "fieldtype": "Data",
+   "label": "Voucher type in Tally",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tally_name",
+   "fieldtype": "Data",
+   "label": "Name made in Tally",
+   "read_only": 1
+  },
+  {
+   "fieldname": "c2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tally_voucher_id",
+   "fieldtype": "Data",
+   "label": "Tally's number for it",
+   "read_only": 1
+  },
+  {
+   "fieldname": "handed_out_at",
+   "fieldtype": "Datetime",
+   "label": "Sent at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_at",
+   "fieldtype": "Datetime",
+   "label": "Tally answered at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Times sent",
+   "read_only": 1
+  },
+  {
+   "depends_on": "marked_by",
+   "fieldname": "s_mark",
+   "fieldtype": "Section Break",
+   "label": "Marked by a person"
+  },
+  {
+   "fieldname": "marked_by",
+   "fieldtype": "Link",
+   "label": "Marked by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "marked_on",
+   "fieldtype": "Datetime",
+   "label": "Marked on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "c3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mark_note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "possible_copy",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Possible second copy",
+   "read_only": 1
+  },
+  {
+   "fieldname": "unclear",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Unclear answers",
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_after",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Check after",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lease",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Lease",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "remote_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Remote ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "body_hash",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Message hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dedupe_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "release_amendment",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Sent although it replaces an entry in Tally",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-15 14:15:00.000000",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS Tally Sync Entry",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "Accounts Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "Accounts User"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [
+  {
+   "title": "Ready",
+   "color": "Blue",
+   "custom": 0
+  },
+  {
+   "title": "Waiting",
+   "color": "Yellow",
+   "custom": 0
+  },
+  {
+   "title": "Sending",
+   "color": "Blue",
+   "custom": 0
+  },
+  {
+   "title": "Checking",
+   "color": "Orange",
+   "custom": 0
+  },
+  {
+   "title": "In Tally",
+   "color": "Green",
+   "custom": 0
+  },
+  {
+   "title": "Already in Tally",
+   "color": "Green",
+   "custom": 0
+  },
+  {
+   "title": "Needs attention",
+   "color": "Red",
+   "custom": 0
+  },
+  {
+   "title": "Not sent",
+   "color": "Gray",
+   "custom": 0
+  }
+ ],
+ "title_field": "reference_name"
+}

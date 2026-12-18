@@ -1,0 +1,155 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-15 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "erp_doctype",
+  "erp_name",
+  "c1",
+  "tally_company",
+  "kind",
+  "tally_name",
+  "note",
+  "map_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Matched\nSuggested\nNeeds a person\nNot in Tally\nERP creates it\nConfirmed\nCreated by ERP",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "erp_doctype",
+   "fieldtype": "Link",
+   "label": "Type in ERP",
+   "options": "DocType",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Name in ERP",
+   "options": "erp_doctype",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "c1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tally_company",
+   "fieldtype": "Data",
+   "label": "Tally company",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Data",
+   "label": "Kind in Tally",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tally_name",
+   "fieldtype": "Autocomplete",
+   "label": "Name in Tally",
+   "in_list_view": 1,
+   "description": "Choose the name exactly as Tally has it, then Save."
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "map_key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-15 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS Tally Name Map",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "Accounts User"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [
+  {
+   "title": "Matched",
+   "color": "Green",
+   "custom": 0
+  },
+  {
+   "title": "Suggested",
+   "color": "Yellow",
+   "custom": 0
+  },
+  {
+   "title": "Needs a person",
+   "color": "Red",
+   "custom": 0
+  },
+  {
+   "title": "Not in Tally",
+   "color": "Red",
+   "custom": 0
+  },
+  {
+   "title": "ERP creates it",
+   "color": "Blue",
+   "custom": 0
+  },
+  {
+   "title": "Confirmed",
+   "color": "Green",
+   "custom": 0
+  },
+  {
+   "title": "Created by ERP",
+   "color": "Green",
+   "custom": 0
+  }
+ ],
+ "title_field": "erp_name"
+}
