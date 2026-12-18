@@ -3,6 +3,8 @@
 
 from frappe.model.document import Document
 
+from trustbit_ethanol.ts_gate_entry import ts_production_api as api
+
 
 class TSProductionByProduct(Document):
 	"""Child row: one by-product (e.g. DDGS / DWGS / LCO2) produced in a TS
@@ -10,4 +12,9 @@ class TSProductionByProduct(Document):
 	this row holds the BOM-standard qty vs the actual qty + variance %.
 	All derived values are computed by the parent controller."""
 
-	pass
+	def validate(self):
+		# Runs only when this row is saved by itself, never in the run's own save
+		api.refuse_row_after_draft(self)
+
+	def on_trash(self):
+		api.refuse_row_after_draft(self)

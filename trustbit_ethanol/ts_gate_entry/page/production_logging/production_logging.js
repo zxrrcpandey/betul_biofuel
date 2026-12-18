@@ -190,13 +190,13 @@ class ProductionLogging {
 				<summary><span class="pl-how-chev">&#9656;</span> How a production run flows
 					<span class="pl-how-dim">&mdash; PM logs it, the system does the rest &middot; tap to open</span>
 					<span class="feas-tag tag-auto" style="margin-left:auto">&#9881; Auto</span>
-					<span class="feas-tag tag-gate">&#128682; Store-Manager gate</span>
+					<span class="feas-tag tag-gate pl-gate-only">&#128682; Store-Manager gate</span>
 				</summary>
 				<div class="flow-head">
 					<div class="flow-legend" style="margin-left:2px">
 						<span><i class="lg-dot lg-input">&#9998;</i> PM input</span>
 						<span><i class="lg-dot lg-auto">&#9881;</i> Automated</span>
-						<span><i class="lg-dot lg-gate">&#128682;</i> Store-Mgr gate</span>
+						<span class="pl-gate-only"><i class="lg-dot lg-gate">&#128682;</i> Store-Mgr gate</span>
 					</div>
 				</div>
 				<div class="flow-rail" id="pl-flow-rail"></div>
@@ -204,10 +204,10 @@ class ProductionLogging {
 					<span class="sf-lbl">Status flow</span>
 					<span class="sf-chip b-draft"><span class="bdot"></span>Draft</span>
 					<span class="sf-arrow">&rarr;</span>
-					<span class="sf-chip b-pending"><span class="bdot"></span>Pending Department Release</span>
-					<span class="sf-arrow">&rarr;</span>
-					<span class="sf-chip b-pending"><span class="bdot"></span>Pending Stores Release</span>
-					<span class="sf-arrow">&rarr;</span>
+					<span class="sf-chip b-pending pl-gate-only"><span class="bdot"></span>Pending Department Release</span>
+					<span class="sf-arrow pl-gate-only">&rarr;</span>
+					<span class="sf-chip b-pending pl-gate-only"><span class="bdot"></span>Pending Stores Release</span>
+					<span class="sf-arrow pl-gate-only">&rarr;</span>
 					<span class="sf-chip b-released"><span class="bdot"></span>Released</span>
 					<span class="sf-arrow">&rarr;</span>
 					<span class="sf-chip b-completed"><span class="bdot"></span>Completed</span>
@@ -493,10 +493,7 @@ class ProductionLogging {
 				self.on_flow_change($(this).data("mode"));
 			});
 			this.$root.on("change", "#pl-conn-select", (e) => self.on_connector_change(e.target.value));
-			this.$root.on("click", ".pl-sdist-btn", function () {
-			self.open_distribution_dialog($(this).data("name"), true);
-		});
-		this.$root.on("click", ".pl-dist-btn", function () {
+			this.$root.on("click", ".pl-dist-btn", function () {
 				self.open_distribution_dialog($(this).data("name"));
 			});
 			this.$root.on("input", "#pl-produced-qty", () => self.on_produced_change());
@@ -513,6 +510,10 @@ class ProductionLogging {
 		}
 
 		// Store-Manager actions (delegated on the release zone)
+		// 18 Dec 2026 — not only for PM roles: the creator of a run may place its output too
+		this.$root.on("click", ".pl-sdist-btn", function () {
+			self.open_distribution_dialog($(this).data("name"), true);
+		});
 		// v2.21 (13 Jul) — department release with actuals
 		this.$root.on("click", ".pl-deptrel-btn", function () {
 			self.open_release_dialog($(this).data("i"));
@@ -647,7 +648,22 @@ class ProductionLogging {
 		});
 	}
 
+	// 18 Dec 2026 — automatic release (TS Settings): Submit also releases the raw material
+	auto_release() {
+		return !!(this.settings || {}).auto_release;
+	}
+
+	submit_label() {
+		return this.auto_release() ? "Submit &amp; Release" : "Submit for Release &amp; Department";
+	}
+
 	render_feature_tag() {
+		if (this.auto_release()) {
+			const $b = this.$root.find("#pl-submit-btn");
+			if (this.flow_mode !== "multiple") $b.html($b.find("svg").prop("outerHTML") + " " + this.submit_label());
+			this.$root.find(".pl-gate-only").hide();
+			this.render_flow();
+		}
 		const enabled = this.settings && this.settings.enabled;
 		const $tag = this.$root.find("#pl-feature-tag");
 		if (enabled) {
@@ -664,7 +680,7 @@ class ProductionLogging {
 		this.load_dept_context();  // Phase C — server decides visibility (kill switch + recipients)
 		this.load_my_release_slots(); // v2.21 (13 Jul) — Single-flow department release
 		this.load_my_cascade_votes(); // 22 Jul — department vote-to-delete card
-		if (this.is_pm) this.load_single_distributions(); // 23 Jul — by-product Post Distribution
+		this.load_single_distributions(); // 23 Jul — Post Distribution; server filters (PM: all, others: own runs)
 		this.load_multi_context(); // Phase D — chooser + pending distributions
 		this.load_multi_board();   // v2.21 — dept status board (R3)
 	}
@@ -861,7 +877,7 @@ class ProductionLogging {
 		this.$root.find("#pl-step1-label").text(multi ? "Select BOM Connector" : "Select BOM");
 		this.$root.find("#pl-submit-btn").html(multi
 			? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg> Submit — notify departments'
-			: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg> Submit for Release & Department');
+			: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg> ' + this.submit_label());
 		// reset the working state — the two flows must never share a half-built form
 		this.bom = null; this.bom_std = null; this.connector = null;
 		this.rm_state = []; this.bp_state = [];
@@ -1329,6 +1345,8 @@ class ProductionLogging {
 		const $wrap = this.$root.find("#pl-sdist-wrap");
 		if (!$wrap.length) return;
 		this._n_sdist = rows.length;
+		this._sdist = {};
+		rows.forEach((r) => { this._sdist[r.name] = r; }); // the dialog needs the warehouses sent with the row
 		this.update_actions();
 		if (!rows.length) { $wrap.empty(); return; }
 		const row = (r) => `
@@ -1433,13 +1451,17 @@ class ProductionLogging {
 				frappe.show_alert({ message: __("Nothing to distribute for this run."), indicator: "orange" });
 				return;
 			}
-			// v2.41.2 — the Finished block pre-selects the default FG warehouse
-			// (server-annotated r.fg_warehouse; JS cannot read TS Settings, L168).
-			// Multiple-flow docs carry no fg_warehouse => no preselect (unchanged).
-			const fg_def = doc.fg_warehouse || "";
+			// v2.41.2 / 18 Dec 2026 — pre-select where each item went last time (else its default),
+			// sent by the server with the waiting run. With no such warehouse (always so for a
+			// Multiple run) the box starts empty and Post stays locked until one is picked.
+			const info = (single && (this._sdist || {})[name]) || {};
+			const posted_se = info.posted_se;
+			const wh_def = {};
+			(info.byproducts || []).forEach((b) => { wh_def[b.item_code] = b.target_warehouse; });
+			wh_def[doc.production_item] = info.fg_warehouse;
 			const wh_opts_for = (sel) => {
 				const list = (sel && !warehouses.includes(sel)) ? [sel].concat(warehouses) : warehouses;
-				return list.map((w) =>
+				return `<option value="">${__("Choose warehouse…")}</option>` + list.map((w) =>
 					`<option value="${frappe.utils.escape_html(w)}"${w === sel ? " selected" : ""}>${frappe.utils.escape_html(w)}</option>`).join("");
 			};
 			const blocks = targets.map((t, ti) => `
@@ -1451,7 +1473,7 @@ class ProductionLogging {
 					</div>
 					<div class="pl-dist-rows" data-ti="${ti}">
 						<div class="pl-dist-row" style="display:flex;gap:8px;margin-bottom:6px;">
-							<select class="form-control pl-dist-wh" style="flex:2">${wh_opts_for(t.line_type === "Finished" ? fg_def : "")}</select>
+							<select class="form-control pl-dist-wh" style="flex:2">${wh_opts_for(wh_def[t.item_code] || "")}</select>
 							<input type="number" min="0" step="any" class="form-control pl-dist-qty" placeholder="Qty" value="${t.target}" style="flex:1;text-align:right">
 							<button type="button" class="btn btn-xs pl-dist-del" style="flex:0">&times;</button>
 						</div>
@@ -1468,24 +1490,27 @@ class ProductionLogging {
 				primary_action: () => this.submit_distribution(d, doc, targets, single),
 			});
 			d.fields_dict.dist_html.$wrapper.html(
-				(doc.posted_se
-					? `<div style="font-size:12px;margin-bottom:8px;padding:8px 10px;border:1px solid var(--amber-bd,rgba(245,158,11,.35));background:var(--amber-bg,rgba(245,158,11,.12));border-radius:6px;">&#9888; <b>Manufacture entry ${this.esc(doc.posted_se)} is already posted</b> — a prior attempt failed after posting, so its output split is <b>final</b>. Posting here only COMPLETES the run; the values below cannot change where stock went.</div>`
+				(posted_se
+					? `<div style="font-size:12px;margin-bottom:8px;padding:8px 10px;border:1px solid var(--amber-bd,rgba(245,158,11,.35));background:var(--amber-bg,rgba(245,158,11,.12));border-radius:6px;">&#9888; <b>Manufacture entry ${this.esc(posted_se)} is already posted</b> — a prior attempt failed after posting, so its output split is <b>final</b>. Posting here only COMPLETES the run; the values below cannot change where stock went.</div>`
 					: "") +
-				`<div style="font-size:12px;margin-bottom:8px;">Each item's split must total <b>exactly</b> its produced quantity — the button unlocks when everything balances.</div>` + blocks +
+				`<div style="font-size:12px;margin-bottom:8px;">Each item's split must total <b>exactly</b> its produced quantity — the button unlocks when everything balances and every line has a warehouse.</div>` + blocks +
 				`<div id="pl-dist-summary" style="font-size:12px;font-weight:600;margin-top:4px;color:#b45309;">0 of ${targets.length} item(s) balanced</div>`);
 			const $w = d.fields_dict.dist_html.$wrapper;
 			const recompute = () => {
 				let balanced = 0;
 				targets.forEach((t, ti) => {
-					let sum = 0;
-					$w.find(`.pl-dist-rows[data-ti="${ti}"] .pl-dist-qty`).each(function () {
-						sum += flt($(this).val());
+					let sum = 0, no_wh = false;
+					$w.find(`.pl-dist-rows[data-ti="${ti}"] .pl-dist-row`).each(function () {
+						const q = flt($(this).find(".pl-dist-qty").val());
+						const missing = q > 0 && !$(this).find(".pl-dist-wh").val();
+						sum += q;
+						no_wh = no_wh || missing;
 					});
-					const ok = Math.abs(sum - t.target) < 1e-6 && sum > 0;
+					const ok = Math.abs(sum - t.target) < 1e-6 && sum > 0 && !no_wh;
 					if (ok) balanced += 1;
 					$w.find(`.pl-dist-total[data-ti="${ti}"]`)
-						.text(`${sum} of ${t.target} ${t.uom}`)
-						.css("color", ok ? "#15803d" : (sum > t.target ? "#b91c1c" : ""));
+						.text(`${sum} of ${t.target} ${t.uom}` + (no_wh ? " · " + __("choose warehouse") : ""))
+						.css("color", ok ? "#15803d" : (no_wh || sum > t.target ? "#b91c1c" : ""));
 				});
 				$w.find("#pl-dist-summary")
 					.text(`${balanced} of ${targets.length} item(s) balanced`)
@@ -1496,7 +1521,7 @@ class ProductionLogging {
 			$w.on("click", ".pl-dist-add", function () {
 				const ti = $(this).data("ti");
 				const $rows = $w.find(`.pl-dist-rows[data-ti="${ti}"]`);
-				$rows.append($rows.find(".pl-dist-row").first().clone().find("input").val("").end());
+				$rows.append($rows.find(".pl-dist-row").first().clone().find("input, select").val("").end());
 				recompute();
 			});
 			$w.on("click", ".pl-dist-del", function () {
@@ -1649,7 +1674,9 @@ class ProductionLogging {
 			{ n: 3, kind: "input", ico: "✎", name: "Edit RM lines", desc: "PM may edit qty / remove a line (release only)." },
 			{ n: 4, kind: "auto", ico: "⚙️", name: "Work Order", desc: "System creates + submits the Work Order." },
 			{ n: 5, kind: "auto", ico: "⚙️", name: "Draft Release SE", desc: "Builds DRAFT Material Transfer (Stores → WIP)." },
-			{ n: 6, kind: "gate", ico: "🚦", name: "Store Mgr Releases", desc: "The ONE human gate — release the raw material." },
+			this.auto_release()
+				? { n: 6, kind: "auto", ico: "⚙️", name: "Release", desc: "Raw material is released on Submit, department items included." }
+				: { n: 6, kind: "gate", ico: "🚦", name: "Store Mgr Releases", desc: "The ONE human gate — release the raw material." },
 			{ n: 7, kind: "auto", ico: "⚙️", name: "Job Cards", desc: "Auto-completes Job Cards (operations BOMs)." },
 			{ n: 8, kind: "auto", ico: "⚙️", name: "Manufacture SE", desc: "Posts produced qty + by-products (BOM-scaled)." },
 			{ n: 9, kind: "auto", ico: "⚙️", name: "WO Completed", desc: "Work Order completes + closes." },
@@ -2097,9 +2124,11 @@ class ProductionLogging {
 	}
 
 	// ── TRIGGER 1: CREATE the production log (PM: insert -> submit_for_release)
-	submit_for_release() {
+	// `checked` = the "same production again?" question was already answered
+	submit_for_release(checked) {
 		if (this.busy) return;
 		const multi = this.flow_mode === "multiple";
+		const auto = !multi && this.auto_release();
 		const produced = flt(this.$root.find("#pl-produced-qty").val());
 		if (multi && !this.connector) {
 			frappe.show_alert({ message: __("Pick a BOM Connector first."), indicator: "orange" });
@@ -2129,6 +2158,27 @@ class ProductionLogging {
 			target_warehouse: b.target_warehouse,
 		}));
 
+		// 18 Dec 2026 — same BOM, same day already submitted: ask before entering it again
+		if (!multi && checked !== true) {
+			this.busy = true;
+			const go = (runs) => {
+				this.busy = false;
+				if (!(runs || []).length) return this.submit_for_release(true);
+				const li = runs.map((r) => `<li><a href="/app/ts-production-entry/${encodeURIComponent(r.name)}" target="_blank">${this.esc(r.name)}</a>: ` +
+					`<b>${this.fmt1(r.actual_produced_qty)} ${this.esc(r.production_uom || "")}</b>, ${this.esc(r.ts_variance_status)}, ${this.esc(r.by || "")}</li>`).join("");
+				frappe.confirm(`<b>${__("This production may already be entered.")}</b><br>${__("Same BOM and same Production Date:")}<ul>${li}</ul>` +
+					`${__("Submit this one also, as a separate run?")}<br><br>` +
+					`<b>यह production शायद पहले ही भरा जा चुका है।</b> ऊपर वही BOM और वही तारीख के run हैं। क्या इसे अलग run मानकर Submit करना है?`,
+					() => this.submit_for_release(true));
+			};
+			frappe.call({
+				method: `${PL_REL}.get_similar_runs`,
+				args: { bom: this.bom, posting_date: this.$root.find("#pl-prod-date").val() || "" },
+				callback: (r) => go(r.message), error: () => go([]), // a warning only: never blocks the Submit
+			});
+			return;
+		}
+
 		this.busy = true;
 		this.recompute_submit_enabled();
 		this.close_form();
@@ -2138,7 +2188,8 @@ class ProductionLogging {
 		// jumps to 100% on success (or flips to an error state on failure).
 		this.start_progress({
 			title: "Creating production log…",
-			subtitle: multi ? "Draft → Awaiting Department Production" : "Draft → Pending Stores Release",
+			subtitle: multi ? "Draft → Awaiting Department Production"
+				: (auto ? "Draft → Released" : "Draft → Pending Stores Release"),
 			steps: multi ? [
 				{ label: "Creating the production entry…", kind: "auto" },
 				{ label: "Validating + creating Work Order…", kind: "auto" },
@@ -2150,7 +2201,8 @@ class ProductionLogging {
 				{ label: "Validating + creating Work Order…", kind: "auto" },
 				{ label: "Scaling raw material from BOM…", kind: "auto" },
 				{ label: "Building draft release (Material Transfer)…", kind: "auto" },
-				{ label: "Routing to Store Manager…", kind: "gate" },
+				auto ? { label: "Releasing raw material + posting…", kind: "auto" }
+					: { label: "Routing to Store Manager…", kind: "gate" },
 			],
 		});
 
@@ -2207,6 +2259,7 @@ class ProductionLogging {
 					callback: (rr) => {
 						const m = rr.message || {};
 						this.advance_progress(4);
+						if (m.auto_released) return this.finish_auto_release(doc.name, m);
 						const awaiting_depts = m.ts_variance_status === "Awaiting Department Production";
 						const sf_depts = (m.department_categories || []);
 						// v2.41.1 — name the configured per-BOM releaser in the toast
@@ -2253,6 +2306,27 @@ class ProductionLogging {
 				this.busy = false;
 			},
 		});
+	}
+
+	// Automatic release: the same call released the material, so say where the run stands now
+	finish_auto_release(name, m) {
+		const st = m.ts_variance_status;
+		const text = st === "Completed" ? __("{0}: raw material released and production completed.", [name])
+			: st === "Awaiting Distribution" ? __("{0}: raw material released. Now click Distribute Output to choose its warehouse(s).", [name])
+			: __("{0}: raw material released, but production is not completed. Open the run and click 'Complete Production'.", [name]);
+		this.finish_progress({
+			doneStatus: st === "Completed" ? "Released ✓ — Production completed"
+				: st === "Awaiting Distribution" ? "Released ✓ — now choose the output warehouse(s)"
+				: "Released — production not completed yet",
+			onDone: () => {
+				frappe.show_alert({ message: text, indicator: m.ok ? "green" : "orange" }, 10);
+				this.after_submit_notes(name, m, false);
+				this.reset_after_submit();
+				this.reload_data();
+				this.flash_after_reload(name);
+			},
+		});
+		this.busy = false;
 	}
 
 	reset_after_submit() {

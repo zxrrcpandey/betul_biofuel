@@ -85,10 +85,13 @@ def preflight_bom_membership(doc):
 			title=_("Item Not in BOM"))
 
 
-def build_release_slots(doc, release_se_name):
+def build_release_slots(doc, release_se_name, auto_release=False):
 	"""Create one Pending slot per department whose warehouse a release SE row is
 	sourced from. Called at the tail of submit_for_release (Single), inside its
-	transaction. No-op when no category claims any warehouse."""
+	transaction. No-op when no category claims any warehouse.
+
+	auto_release (18 Dec 2026): the slot is written as already Released by the submitter
+	with the planned quantities, and the department gets no "to release" bell."""
 	wh_cat = _warehouse_to_category()
 	if not wh_cat:
 		return []
@@ -153,8 +156,11 @@ def build_release_slots(doc, release_se_name):
 		slot.category = cat
 		slot.department = department
 		slot.company = doc.company
-		slot.status = "Pending"
-		slot.notified_at = now_datetime()
+		slot.status = "Released" if auto_release else "Pending"
+		if auto_release:
+			slot.released_by, slot.released_at = frappe.session.user, now_datetime()
+		else:
+			slot.notified_at = now_datetime()
 		for row in rows:
 			slot.append("items", {
 				"item_code": row.item_code,
@@ -167,7 +173,8 @@ def build_release_slots(doc, release_se_name):
 		slot.flags.ignore_permissions = True
 		slot.insert(ignore_permissions=True)
 		created.append(slot.name)
-		_notify_slot(slot)
+		if not auto_release:
+			_notify_slot(slot)
 	return created
 
 

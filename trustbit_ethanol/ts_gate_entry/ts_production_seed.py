@@ -180,6 +180,17 @@ _PRODUCTION_SETTINGS_FIELDS = [
 						"BOM consumed is auto-returned WIP -> Stores on completion so no leftover "
 						"accumulates in WIP. Turn OFF to leave surplus in WIP (auditable via the note)."),
 	},
+	# 18 Dec 2026 — NO default (Lesson 227): ships OFF, each server is switched on by hand.
+	{
+		"fieldname": "ts_production_auto_release",
+		"label": "Release Raw Material Automatically on Submit",
+		"fieldtype": "Check", "permlevel": 1,
+		"insert_after": "ts_production_auto_return_surplus",
+		"description": ("Single-flow runs only. When ON, Submit on a production run releases its raw "
+						"material at once, including items from department warehouses (e.g. Boiler Steam): "
+						"no Stores Manager, department or BOM Releaser click. If stock is short, nothing is "
+						"posted and the run stays Draft. Runs already waiting for release are not changed."),
+	},
 	{
 		"fieldname": "ts_production_wip_recon_tolerance_pct",
 		"label": "WIP Reconciliation Tolerance (%)",

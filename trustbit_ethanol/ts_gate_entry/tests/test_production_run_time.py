@@ -210,7 +210,8 @@ def run():
 		("Data", 1)))
 	test("G2 run_time is not required", lambda: _eq(meta.get_field("run_time").reqd, 0))
 	test("G3 page stamp", lambda: _eq(str(frappe.db.get_value("Page", "production-logging", "modified"))[:19],
-	                                  "2026-12-02 13:20:00"))
+	                                  frappe.get_file_json(frappe.get_app_path("trustbit_ethanol", "ts_gate_entry", "page",
+	                                      "production_logging", "production_logging.json"))["modified"]))
 
 
 def _eq(a, b):

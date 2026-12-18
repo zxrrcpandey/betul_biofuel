@@ -73,6 +73,7 @@ CONTROL_FIELDS = [
 
 # Settings keys on TS Settings (Single). ts_settings.JSON only — ts_settings.py untouched.
 SETTING_ENABLED = "ts_production_entry_enabled"
+SETTING_AUTO_RELEASE = "ts_production_auto_release"
 SETTING_TOLERANCE = "ts_production_variance_tolerance_pct"
 SETTING_WIP_WH = "ts_production_wip_warehouse"
 SETTING_FG_WH = "ts_production_fg_warehouse"
@@ -109,6 +110,19 @@ def _is_enabled():
 	return cint(val) == 1
 
 
+def auto_release_on():
+	"""Automatic release switch. Fail-closed: field not there yet (code deployed before the
+	migrate), unset or unreadable = OFF. The field check comes first because reading a missing
+	Settings field leaves an error popup for the user even when the error is caught."""
+	return (frappe.get_meta("TS Settings").has_field(SETTING_AUTO_RELEASE)
+	        and cint(_setting(SETTING_AUTO_RELEASE)) == 1)
+
+
+def _submit_label():
+	"""The Submit button's name on the page and the form (automatic release renames it)."""
+	return "Submit & Release" if auto_release_on() else "Submit for Release"
+
+
 def _get_settings():
 	auto_return = _setting(SETTING_AUTO_RETURN)
 	return {
@@ -138,6 +152,7 @@ def get_production_settings():
 		"byproduct_warehouse": s["byproduct_warehouse"],
 		"release_source_warehouse": s["release_source_warehouse"],
 		"auto_return_surplus": s["auto_return_surplus"],
+		"auto_release": auto_release_on(),
 		"wip_recon_tolerance_pct": flt(s["wip_recon_tolerance_pct"]) if s["wip_recon_tolerance_pct"] is not None else None,
 		# v2.41.1 display: {bom: releaser display label} so the page/form can say
 		# "Pending Release — <who>" instead of "Stores Manager" (stored status
@@ -364,9 +379,15 @@ def validate_entry(doc):
 def _lock_materials_after_draft(doc):
 	"""G10 reads a Single run's material rows, so once the STORED status is not Draft their
 	item + quantity are frozen (binds Administrator). No app step edits them after Draft."""
-	if doc.is_new() or (doc.flow_type or "Single") == "Multiple":
+	if doc.is_new():
 		return
-	if frappe.db.get_value(doc.doctype, doc.name, "ts_variance_status") in (None, "Draft"):
+	# the STORED flow type: changing it in the same save must not open the lock
+	old = frappe.db.get_value(doc.doctype, doc.name, ["ts_variance_status", "flow_type", "actual_produced_qty"], as_dict=True)
+	if not old or old.ts_variance_status in (None, "Draft"):
+		return
+	if (old.flow_type or "Single") != (doc.flow_type or "Single"):
+		frappe.throw(_("The flow of a run is locked after Draft."), title=_("Flow locked"))
+	if old.flow_type == "Multiple":
 		return
 	def rows(rr):
 		return sorted((r.get("item_code") or "", round(flt(r.get("actual_qty")), 6)) for r in rr)
@@ -381,6 +402,36 @@ def _lock_materials_after_draft(doc):
 			"<b>Materials लॉक हैं।</b><br>यह run अब Draft में नहीं है, इसलिए इसके material और मात्रा नहीं "
 			"बदल सकते। Admin (System Manager) से Release Reject करवाएँ, फिर <b>Revise &amp; Reopen</b> दबाएँ।"),
 			title=_("Materials locked"))
+	# 18 Dec 2026 — the output too: the release and the Work Order were made for these quantities
+	made = frappe.get_all("TS Production By-Product", fields=["item_code", "actual_qty"],
+	                      filters={"parent": doc.name, "parenttype": doc.doctype,
+	                               "parentfield": "byproducts"}, limit=0)
+	if rows(made) != rows(doc.byproducts or []) or round(flt(old.actual_produced_qty), 6) != round(flt(doc.actual_produced_qty), 6):
+		frappe.throw(_bi(
+			_("<b>Produced quantities are locked.</b><br>This run is no longer Draft, so its produced quantity and "
+			  "by-products cannot change.<br><br><b>What to do:</b><ul>"
+			  "<li><b>Not released yet:</b> ask an Admin (System Manager) to Reject the release, then use "
+			  "<b>Revise &amp; Reopen</b>.</li>"
+			  "<li><b>Already released:</b> ask the IT Head to remove this run with <b>Production Cascade Delete</b>, "
+			  "then enter it again with the right quantity.</li></ul>"),
+			"<b>Produced quantity लॉक है।</b><br>यह run अब Draft में नहीं है, इसलिए इसकी produced quantity और "
+			"by-products नहीं बदल सकते।<br><br><b>क्या करें:</b><ul>"
+			"<li><b>अभी release नहीं हुआ:</b> Admin (System Manager) से Release Reject करवाएँ, फिर "
+			"<b>Revise &amp; Reopen</b> दबाएँ।</li>"
+			"<li><b>Release हो चुका है:</b> IT Head से कहें कि <b>Production Cascade Delete</b> से यह run हटाएँ, फिर "
+			"सही quantity के साथ दोबारा भरें।</li></ul>"),
+			title=_("Produced quantities locked"))
+
+
+def refuse_row_after_draft(row):
+	"""A material or by-product row saved on its own does not go through the run, so refuse it once
+	the run it belongs to (or is being moved to) is not Draft."""
+	stored = row.name and frappe.db.get_value(row.doctype, row.name, "parent")
+	for run in {stored, row.parent} - {None, ""}:
+		if frappe.db.get_value("TS Production Entry", run, "ts_variance_status", for_update=True) not in (None, "Draft"):
+			frappe.throw(_bi(_("<b>This row is locked.</b><br>Run {0} is no longer Draft.").format(_link("ts-production-entry", run)),
+			                 "<b>यह row लॉक है।</b><br>Run {0} अब Draft में नहीं है।".format(_link("ts-production-entry", run))),
+			             title=_("Row locked"))
 
 
 def _validate_production_date(doc):
@@ -678,13 +729,13 @@ def _assert_no_issue_covers_date(doc, stage="submit"):
 		          "<b>Cancel</b>.</li>"
 		          "<li>Do not amend it and do not make it again.</li>"
 		          "<li>Then open run {run} (or click its Production ID in <b>Recent Production Entries</b>) and "
-		          "click <b>Submit for Release</b>.</li></ol>").format(**kw))
+		          "click <b>Submit for Release</b>.</li></ol>").format(**kw).replace("Submit for Release", _submit_label()))
 		hi = ("<b>{d} की production अभी Submit नहीं हो सकती।</b><br>".format(**kw) + why_hi
 		      + "<b>क्या करें:</b><ol>"
 		        "<li>IT Head ऊपर लिखा हर Material Issue खोलें (उसके नंबर पर क्लिक करें) और <b>Cancel</b> दबाएँ।</li>"
 		        "<li>उसे amend न करें और दोबारा न बनाएँ।</li>"
 		        "<li>फिर run {run} खोलें (या <b>Recent Production Entries</b> में उसकी Production ID पर क्लिक "
-		        "करें) और <b>Submit for Release</b> दबाएँ।</li></ol>".format(**kw))
+		        "करें) और <b>Submit for Release</b> दबाएँ।</li></ol>".format(**kw).replace("Submit for Release", _submit_label()))
 	frappe.throw(_bi(en, hi), title=_("Material Issue already covers this date"))
 
 
@@ -869,7 +920,7 @@ def throw_stock_shortage(shortages, on_date, run=None, stage="submit", run_time=
 	t = escape_html((shortages[0].get("as_of_time") or "") if shortages else "")
 	d_en = "{0} at {1}".format(d, t) if t else d    # 2 Dec 2026 — the moment the release posts
 	d_hi = "{0}, {1} बजे".format(d, t) if t else d
-	en_r, hi_r, made, bought = [], [], [], []
+	en_r, hi_r, made, bought, waiting = [], [], [], [], []
 	for s in shortages:
 		code = s["item_code"]
 		info = frappe.db.get_value("Item", code, ["item_name", "stock_uom"], as_dict=True) or {}
@@ -881,9 +932,22 @@ def throw_stock_shortage(shortages, on_date, run=None, stage="submit", run_time=
 		          s=_q(max(req - have, 0)), u=escape_html(info.get("stock_uom") or ""))
 		en_r.append("<li>{n} ({c}) in {w}: need <b>{q} {u}</b>, there was {h} {u}, short by <b>{s} {u}</b></li>".format(**kw))
 		hi_r.append("<li>{n} ({c}), {w}: चाहिए <b>{q} {u}</b>, उस दिन {h} {u} था, <b>{s} {u}</b> कम</li>".format(**kw))
-		(made if bom else bought).append((n, escape_html(bom or "")))
+		# 18 Dec 2026 — already produced, but its output is not in any warehouse yet
+		wait = frappe.get_all("TS Production Entry", filters={
+			"production_item": code, "ts_variance_status": "Awaiting Distribution", "flow_type": ["!=", "Multiple"],
+			"posting_date": ["<=", getdate(on_date)], "company": frappe.db.get_value("Warehouse", s["warehouse"], "company")},
+			pluck="name", order_by="posting_date desc, creation desc", limit=3) if bom else []
+		if wait:
+			waiting.append((n, ", ".join(_link("ts-production-entry", w) for w in wait)))
+		else:
+			(made if bom else bought).append((n, escape_html(bom or "")))
 	uniq = lambda xs: ", ".join(dict.fromkeys(xs))
 	fix_en, fix_hi = [], []
+	for n, runs in dict.fromkeys(waiting):
+		fix_en.append(_("<li><b>Already produced, not yet in a warehouse</b> ({0}): run {1} is waiting. On the Production "
+		                "Logging page click <b>Distribute Output</b> on it first.</li>").format(n, runs))
+		fix_hi.append("<li><b>बन चुका है, पर अभी warehouse में नहीं गया</b> ({0}): run {1} रुका हुआ है। Production Logging "
+		              "page पर पहले उसका <b>Distribute Output</b> दबाएँ।</li>".format(n, runs))
 	if made:
 		k = dict(names=uniq(m[0] for m in made), boms=uniq(m[1] for m in made), d=d)
 		fix_en.append(_("<li><b>Made in the plant</b> ({names}): first add the production run for it on the "
@@ -912,19 +976,23 @@ def throw_stock_shortage(shortages, on_date, run=None, stage="submit", run_time=
 		              "बाद का करें, या खाली करें (तब ERP माल आने के बाद का समय लेगा), और Save करें।</li>".format(r))
 	if run and stage == "submit":
 		again_en = _("Then open run {0} (or click its Production ID in <b>Recent Production Entries</b>) and click "
-		             "<b>Submit for Release</b>.").format(r)
+		             "<b>Submit for Release</b>.").format(r).replace("Submit for Release", _submit_label())
 		again_hi = ("फिर run {0} खोलें (या <b>Recent Production Entries</b> में उसकी Production ID पर क्लिक करें) "
-		            "और <b>Submit for Release</b> दबाएँ।").format(r)
+		            "और <b>Submit for Release</b> दबाएँ।").format(r).replace("Submit for Release", _submit_label())
 	elif run:
 		again_en, again_hi = _("Then click <b>Release</b> again."), "फिर दोबारा <b>Release</b> दबाएँ।"
 	else:
 		again_en, again_hi = _("Then try again."), "फिर दोबारा कोशिश करें।"
+	if getdate(on_date) >= getdate(nowdate()):  # a same-day run: "not today" would be wrong
+		why_en, why_hi = _("There is not enough of:"), "इतना माल नहीं है:"
+	else:
+		why_en = _("The ERP checks the Stock as it was on {0}, not today. On that day there was not enough of:").format(d_en)
+		why_hi = "ERP {0} का Stock देखता है, आज का नहीं। उस दिन इतना माल नहीं था:".format(d_hi)
 	frappe.throw(_bi(
-		_("<b>Not enough Stock on {0}.</b><br>The ERP checks the Stock as it was on {0}, not today. On that day "
-		  "there was not enough of:{1}<b>What to do:</b><ul>{2}</ul>{3}").format(
-			d_en, "<ul>" + "".join(en_r) + "</ul>", "".join(fix_en), again_en),
-		"<b>{0} को Stock कम है।</b><br>ERP {0} का Stock देखता है, आज का नहीं। उस दिन इतना माल नहीं था:{1}"
-		"<b>क्या करें:</b><ul>{2}</ul>{3}".format(d_hi, "<ul>" + "".join(hi_r) + "</ul>", "".join(fix_hi), again_hi)),
+		_("<b>Not enough Stock on {0}.</b><br>{4}{1}<b>What to do:</b><ul>{2}</ul>{3}").format(
+			d_en, "<ul>" + "".join(en_r) + "</ul>", "".join(fix_en), again_en, why_en),
+		"<b>{0} को Stock कम है।</b><br>{4}{1}"
+		"<b>क्या करें:</b><ul>{2}</ul>{3}".format(d_hi, "<ul>" + "".join(hi_r) + "</ul>", "".join(fix_hi), again_hi, why_hi)),
 		title=_("Not enough Stock"))
 
 
@@ -1320,6 +1388,22 @@ def production_on_stock_entry_cancel(doc, method=None):
 		return
 
 	if purpose == "Material Transfer for Manufacture":
+		# 18 Dec 2026 — a run waiting for its output still needs this raw material in WIP. Only the
+		# Production Cascade Delete (which removes the whole run) may cancel its release.
+		held = None if frappe.flags.production_cascade_mode else frappe.db.get_value("TS Production Entry", {
+			"release_stock_entry": doc.name, "ts_variance_status": "Awaiting Distribution"}, "name")
+		if held:
+			r = _link("ts-production-entry", held)
+			frappe.throw(_bi(
+				_("<b>This entry cannot be cancelled now.</b><br>Run {0} has used this raw material and is waiting for "
+				  "its output.<br><br><b>What to do:</b><ul>"
+				  "<li><b>The run is right:</b> click <b>Distribute Output</b> on it on the Production Logging page.</li>"
+				  "<li><b>The run is wrong:</b> remove the whole run with <b>Production Cascade Delete</b>.</li></ul>").format(r),
+				"<b>यह entry अभी cancel नहीं हो सकती।</b><br>Run {0} ने यह raw material ले लिया है और उसका output रुका हुआ है।"
+				"<br><br><b>क्या करें:</b><ul>"
+				"<li><b>Run सही है:</b> Production Logging page पर उसका <b>Distribute Output</b> दबाएँ।</li>"
+				"<li><b>Run गलत है:</b> <b>Production Cascade Delete</b> से पूरा run हटाएँ।</li></ul>".format(r)),
+				title=_("Run is waiting for its output"))
 		entries = frappe.get_all(
 			"TS Production Entry",
 			filters={

@@ -18,7 +18,12 @@ frappe.ui.form.on("TS Production Entry", {
 		frm.__ts_prod_version = TS_PROD_VERSION;
 		_ts_prod_lock_fields(frm);
 		_ts_prod_banner(frm);
-		_ts_prod_buttons(frm);
+		// automatic release changes the Submit wording and who may retry (TS Settings, 18 Dec 2026)
+		const name = frm.doc.name;
+		frappe.call({ method: "trustbit_ethanol.ts_gate_entry.ts_production_api.get_production_settings" })
+			.then((r) => { frm._ts_auto_release = !!((r && r.message) || {}).auto_release; })
+			.catch(() => { frm._ts_auto_release = false; })
+			.then(() => { if (frm.doc.name === name) _ts_prod_buttons(frm); });
 	},
 
 	bom(frm) {
@@ -96,6 +101,11 @@ function _ts_prod_banner(frm) {
 				[frm.doc.release_stock_entry || ""]),
 			"blue"
 		);
+	} else if (s === "Awaiting Distribution") {
+		frm.set_intro(
+			__("Raw material is released. The output is NOT in any warehouse yet: click 'Distribute Output' and choose the warehouse(s)."),
+			"orange"
+		);
 	} else if (s === "Completed") {
 		frm.set_intro(
 			__("Completed. Manufacture Stock Entry {0} created (finished good + by-products). {1}",
@@ -125,12 +135,19 @@ function _ts_prod_buttons(frm) {
 	}
 
 	if (s === "Draft") {
-		frm.add_custom_button(__("Submit for Release"), () => {
-			frappe.confirm(
-				__("Submit this run for Stores Manager release? It will create a Work Order and a DRAFT raw-material release Stock Entry, then notify the Stores Manager. No stock moves until the Stores Manager approves the release."),
+		const auto = frm._ts_auto_release && frm.doc.flow_type !== "Multiple";
+		frm.add_custom_button(auto ? __("Submit & Release") : __("Submit for Release"), () => {
+			const ask = (runs) => frappe.confirm(
+				_ts_prod_similar_html(runs) + (auto ? __("Submit this run and release its raw material now? The stock moves at once, including items from department warehouses. If stock is short, nothing is posted.") : __("Submit this run for Stores Manager release? It will create a Work Order and a DRAFT raw-material release Stock Entry, then notify the Stores Manager. No stock moves until the Stores Manager approves the release.")),
 				// Save any unsaved edits FIRST so the server acts on the actuals on screen.
 				() => _ts_prod_save_then(frm, () => _ts_prod_call("submit_for_release", { name: frm.doc.name }, frm))
 			);
+			if (frm.doc.flow_type === "Multiple") return ask([]);
+			frappe.call({
+				method: "trustbit_ethanol.ts_gate_entry.ts_production_release.get_similar_runs",
+				args: { bom: frm.doc.bom, posting_date: frm.doc.posting_date, exclude: frm.doc.name },
+				callback: (r) => ask(r.message), error: () => ask([]), // a warning only
+			});
 		}).addClass("btn-primary");
 	}
 
@@ -168,13 +185,18 @@ function _ts_prod_buttons(frm) {
 		}
 	}
 
-	if (s === "Released" && _ts_prod_is_store_manager(frm)) {
+	if (s === "Released" && (_ts_prod_is_store_manager(frm)
+			|| (frm._ts_auto_release && frm.doc.released_by === frappe.session.user))) {
 		frm.add_custom_button(__("Complete Production"), () => {
 			frappe.confirm(
 				__("Retry completing this released run? Already-done steps are skipped — Job Cards, the Manufacture Stock Entry, and the Work Order close are re-run safely."),
 				() => _ts_prod_call("complete_released_production", { name: frm.doc.name }, frm)
 			);
 		}, __("Release")).addClass("btn-primary");
+	}
+
+	if (s === "Awaiting Distribution") {
+		frm.add_custom_button(__("Distribute Output"), () => frappe.set_route("production-logging")).addClass("btn-primary");
 	}
 
 	if (frm.doc.work_order) {
@@ -192,6 +214,15 @@ function _ts_prod_buttons(frm) {
 			frappe.set_route("Form", "Stock Entry", frm.doc.linked_stock_entry);
 		}, __("View"));
 	}
+}
+
+// 18 Dec 2026 — other submitted runs of the same BOM and Production Date, shown before Submit
+function _ts_prod_similar_html(runs) {
+	if (!(runs || []).length) return "";
+	const esc = (v) => frappe.utils.escape_html(String(v == null ? "" : v));
+	return `<b>${__("This production may already be entered.")}</b> ${__("Same BOM and same Production Date:")}<ul>` +
+		runs.map((r) => `<li><b>${esc(r.name)}</b>: ${esc(r.actual_produced_qty)} ${esc(r.production_uom)}, ${esc(r.ts_variance_status)}, ${esc(r.by)}</li>`).join("") +
+		`</ul>यह production शायद पहले ही भरा जा चुका है। ऊपर के run देखें।<hr>`;
 }
 
 function _ts_prod_pull_standard(frm) {

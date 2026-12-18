@@ -16,6 +16,11 @@
 #   Released -> Completed                complete_released_production()  (idempotent re-run)
 #   Pending Stores Release -> Rejected   reject_release()     (Store Mgr; cancels WO + SE)
 #
+# Automatic release (18 Dec 2026, TS Settings.ts_production_auto_release, Single flow only):
+# submit_for_release() releases every department's portion and the Stores portion itself,
+# as the submitter, through the same checks as approve_release(). Nothing is saved if the
+# release cannot be posted, so the run stays Draft.
+#
 # 'Released' is recoverable: the chain spans multiple submits; on any failure AFTER the
 # release SE submits we leave the entry at 'Released' (RM is in WIP, WO In Process) and
 # the operator re-runs complete_released_production() — never half-completing a WO.
@@ -99,8 +104,10 @@ def submit_for_release(name):
 	State: Draft -> Pending Stores Release.
 	"""
 	api._require_enabled()
-	doc = frappe.get_doc(DOCTYPE, name)
+	# Row lock: a double click must never submit (and release) the same run twice.
+	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
 	frappe.has_permission(DOCTYPE, "write", doc=doc, throw=True)
+	auto = api.auto_release_on()
 
 	user = frappe.session.user
 	if not (user == doc.owner or _is_production_manager(user) or _is_admin(user)):
@@ -205,18 +212,22 @@ def submit_for_release(name):
 	dept_categories = []
 	try:
 		from trustbit_ethanol.ts_gate_entry import ts_production_dept_release as dept_rel
-		created = dept_rel.build_release_slots(doc, release_se) or []
+		created = dept_rel.build_release_slots(doc, release_se, auto_release=auto) or []
 		dept_categories = [frappe.db.get_value("TS Production Release Slot", c, "category")
 		                   for c in created]
 	except Exception:
+		if auto:
+			raise  # nobody reviews an automatic release: undo the whole submit
 		frappe.log_error(title="TS dept release slot build failed",
 		                 message=f"{name}: {frappe.get_traceback()}")
 		frappe.clear_messages()
 	# v6 G5 at PM submit (back-dated runs only): the stock must have existed on the
 	# Production Date. Runs AFTER the department slots re-pointed their rows and BEFORE
 	# anything is committed — a shortage rolls the whole request back (no WO/SE left).
-	if back_dated or doc.get("run_time"):
-		shortages = wo_engine.check_stock_available(release_se, run_time=doc.get("run_time"))
+	if back_dated or doc.get("run_time") or auto:
+		shortages = wo_engine.check_stock_available(
+			release_se, base_date=api._release_base_date(doc) if auto else None,
+			run_time=doc.get("run_time"))
 		if shortages:
 			frappe.db.rollback()
 			api.throw_stock_shortage(shortages, shortages[0].get("as_of") or doc.posting_date,
@@ -228,6 +239,12 @@ def submit_for_release(name):
 		frappe.log_error(title="TS production partial-period note failed",
 		                 message=f"{name}: {frappe.get_traceback()}")
 		frappe.clear_messages()  # an advisory note never blocks the submit (L238/276)
+	if auto:
+		out = _release_and_complete(doc, settings, auto=True)
+		out.update({"auto_released": True, "work_order": wo_name,
+		            "posting_date": str(doc.posting_date or ""), "back_dated": back_dated,
+		            "partial_period_note": partial_note})
+		return out
 	try:
 		api._notify_stores_managers_release(doc)
 	except Exception:
@@ -323,8 +340,13 @@ def approve_release(name):
 	if not doc.release_stock_entry or not doc.work_order:
 		frappe.throw(_("This entry has no Work Order / release Stock Entry — re-submit it for release."))
 
-	settings = api._get_settings()
+	return _release_and_complete(doc, api._get_settings())
 
+
+def _release_and_complete(doc, settings, auto=False):
+	"""Pre-flight, submit the release Stock Entry, then run the completion chain. The
+	caller has already authorized the user (approve_release, or submit_for_release when
+	automatic release is on). Nothing is committed before the release entry is posted."""
 	# ── PRE-FLIGHT (BEFORE any submit) ───────────────────────────────────
 	# 1) Valuation hard-block (re-check; the form may have changed).
 	api._block_if_missing_valuation(doc, settings)
@@ -364,14 +386,27 @@ def approve_release(name):
 	doc.add_comment(
 		"Comment",
 		_("Released by {0}. Release SE {1} submitted (material moved Stores → WIP).").format(
-			frappe.session.user, doc.release_stock_entry),
+			frappe.session.user, doc.release_stock_entry)
+		+ (" " + _("Automatic release on Submit (TS Settings): no separate Stores or department "
+		           "approval.") if auto else ""),
 	)
 	frappe.db.commit()  # checkpoint — RM is in WIP; the rest is recoverable.
 
 	# ── Run the rest of the chain (idempotent) ───────────────────────────
 	actor = frappe.session.user
-	with wo_engine.system_session():
-		return _run_completion_chain(doc.name, settings, actor=actor)
+	try:
+		with wo_engine.system_session():
+			return _run_completion_chain(doc.name, settings, actor=actor)
+	except frappe.ValidationError:
+		# The release is saved and the chain undid its own attempt. On an automatic
+		# release report that state (the chain's message still reaches the user) instead
+		# of failing the Submit, which would read as "not submitted".
+		if not auto:
+			raise
+		return {"ok": False, "ts_variance_status": "Released",
+		        "release_stock_entry": doc.release_stock_entry,
+		        "message": _("Raw material released, but production is not completed yet. Open the run "
+		                     "and click 'Complete Production'.")}
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -542,21 +577,21 @@ def complete_single_distribution(name, distribution):
 @frappe.whitelist()
 def get_awaiting_distributions():
 	"""Single-flow runs paused at 'Awaiting Distribution', for the PM card on the
-	Production Logging page. Fail-soft; PM/admin audience (mirrors the queue gates).
+	Production Logging page. Fail-soft; PM/admin see all, others only runs they created
+	(the same people complete_single_distribution lets post).
 	Multiple-flow runs are EXCLUDED — they have their own distribution card."""
+	filters = {"ts_variance_status": "Awaiting Distribution", "flow_type": ["!=", "Multiple"]}
 	if not (_is_admin() or _is_production_manager()):
-		return []
-	runs = frappe.get_all(DOCTYPE,
-		filters={"ts_variance_status": "Awaiting Distribution",
-		         "flow_type": ["!=", "Multiple"]},
-		fields=["name", "bom", "work_order", "production_item", "production_item_name",
+		filters["owner"] = frappe.session.user
+	runs = frappe.get_all(DOCTYPE, filters=filters,
+		fields=["name", "bom", "company", "work_order", "production_item", "production_item_name",
 		        "actual_produced_qty", "production_uom", "owner", "modified"],
 		order_by="modified desc", limit=20)
 	# v2.41.2 — the dialog pre-selects the default FG warehouse (JS cannot read
 	# TS Settings itself, L168); one read serves all rows
 	_fg_default = api._get_settings().get("fg_warehouse")
 	for r in runs:
-		r["fg_warehouse"] = _fg_default
+		r["fg_warehouse"] = _last_output_warehouse(r.production_item, r.company) or _usable_warehouse(_fg_default, r.company)
 		# F-1 — a submitted Manufacture SE means the split is already FINAL: the
 		# dialog must warn instead of pretending a new split can apply
 		r["posted_se"] = frappe.db.get_value("Stock Entry",
@@ -567,7 +602,43 @@ def get_awaiting_distributions():
 			fields=["item_code", "item_name", "actual_qty", "uom", "target_warehouse"],
 			order_by="idx", limit=0)
 		r["byproducts"] = [b for b in r["byproducts"] if flt(b.actual_qty) > 0]
+		for b in r["byproducts"]:
+			b["target_warehouse"] = (_last_output_warehouse(b.item_code, r.company)
+			                         or _usable_warehouse(b.target_warehouse, r.company))
 		r["modified"] = str(r["modified"])
+	return runs
+
+
+def _usable_warehouse(warehouse, company):
+	"""The warehouse itself if output can go into it, else None."""
+	return warehouse and frappe.db.get_value(
+		"Warehouse", {"name": warehouse, "company": company, "is_group": 0, "disabled": 0}, "name")
+
+
+def _last_output_warehouse(item_code, company):
+	"""Where this item's output went in the latest completed run that chose a warehouse."""
+	row = frappe.db.sql("""
+		SELECT d.warehouse FROM `tabTS Production FG Distribution` d
+		JOIN `tabTS Production Entry` p ON p.name = d.parent AND d.parenttype = %(dt)s
+		JOIN `tabWarehouse` w ON w.name = d.warehouse AND w.is_group = 0 AND w.disabled = 0 AND w.company = p.company
+		WHERE d.item_code = %(item)s AND p.company = %(company)s AND p.ts_variance_status = 'Completed'
+		ORDER BY p.posting_date DESC, p.creation DESC, d.idx LIMIT 1""",
+		{"dt": DOCTYPE, "item": item_code, "company": company})
+	return row[0][0] if row else None
+
+
+@frappe.whitelist()
+def get_similar_runs(bom, posting_date=None, exclude=None):
+	"""Runs of the same BOM on the same Production Date that are already submitted: the page and
+	the form show them before a new Submit, so the same production is not entered twice. Warning only."""
+	frappe.has_permission(DOCTYPE, "read", throw=True)
+	runs = frappe.get_list(DOCTYPE, filters={
+		"bom": str(bom), "posting_date": getdate(posting_date or nowdate()), "name": ["!=", str(exclude or "")],
+		"ts_variance_status": ["not in", ["Draft", "Rejected", "Cancelled"]]},
+		fields=["name", "actual_produced_qty", "production_uom", "ts_variance_status", "owner"],
+		order_by="creation desc", limit=5)
+	for r in runs:
+		r["by"] = frappe.utils.get_fullname(r.pop("owner"))
 	return runs
 
 
@@ -586,7 +657,9 @@ def complete_released_production(name):
 	# v2.41.1 (user decision 19 Aug 2026): the configured releaser may ALSO retry a
 	# stuck run; the Stores Manager keeps recovery authority on every BOM.
 	_cfg = wo_engine.bom_config(doc.bom, getattr(doc, "flow_type", None) or "Single")
-	if not (_is_store_manager() or _can_release_cfg(_cfg)):
+	# With automatic release on, the submitter released it, so the submitter may also retry.
+	if not (_is_store_manager() or _can_release_cfg(_cfg)
+	        or (api.auto_release_on() and doc.released_by == frappe.session.user)):
 		frappe.throw(_("Only a Stores Manager can complete a released production run."),
 					 exc=frappe.PermissionError)
 	if not frappe.has_permission(DOCTYPE, "write", doc=doc):
