@@ -28,6 +28,15 @@ function _force_grid_columns(frm, child_dt) {
 }
 
 frappe.ui.form.on("Purchase Receipt", {
+	setup(frm) {
+		// Token picker on a GRN made from the PO: only trucks that brought this GRN's Purchase Order.
+		frm.set_query("ts_token", () => ({
+			query: "trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.token_query",
+			filters: {
+				purchase_orders: [...new Set((frm.doc.items || []).map((r) => r.purchase_order).filter(Boolean))],
+			},
+		}));
+	},
 	refresh(frm) {
 		_force_grid_columns(frm, "Purchase Receipt Item");
 		_show_grn_source_indicator(frm);

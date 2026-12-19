@@ -276,6 +276,8 @@ class TSToken(Document):
 			frappe.throw("No submitted Gate Entry found for this token")
 		if not gate_entry.purchase_order:
 			frappe.throw("No Purchase Order linked in the Gate Entry")
+		from trustbit_ethanol.ts_gate_entry.ts_pr_bill_check import refuse_mixed_truck
+		refuse_mixed_truck(gate_entry.name, self.name)
 
 		# Get primary PO for PR header (supplier, company, currency)
 		po = frappe.get_doc("Purchase Order", gate_entry.purchase_order)

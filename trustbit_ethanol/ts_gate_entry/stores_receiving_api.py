@@ -12,6 +12,7 @@ against Lesson 162 audit-marker tampering.
 import frappe
 from frappe import _
 from frappe.utils import flt, cint, now_datetime, getdate, time_diff_in_hours
+from trustbit_ethanol.ts_gate_entry.ts_pr_bill_check import refuse_mixed_truck
 
 
 READ_ROLES = {
@@ -892,6 +893,7 @@ def create_grn_for_weighed_token(token_name, manual_qty_per_po=None):
 		frappe.throw(_("No submitted Gate Entry found for this token"))
 	if not gate_entry.purchase_order:
 		frappe.throw(_("No Purchase Order linked in the Gate Entry"))
+	refuse_mixed_truck(gate_entry.name, token.name)
 
 	po = frappe.get_doc("Purchase Order", gate_entry.purchase_order)
 	po.check_permission("read")
@@ -1225,6 +1227,7 @@ def create_grn_for_non_weighing_token(token_name):
 
 	if not gate_entry.purchase_order:
 		frappe.throw(_("No Purchase Order linked in the Gate Entry"))
+	refuse_mixed_truck(gate_entry.name, token.name)
 
 	# Load PO — get_doc enforces user read permission via User Permissions.
 	# We then explicitly check_permission to be explicit and future-proof.
@@ -1525,10 +1528,13 @@ def pr_on_submit_update_token(doc, method=None):
 	# behaviour (byte-parity — audit finding M1 + user bug report 7 Aug).
 	tok_state = frappe.db.get_value(
 		"TS Token", token_name,
-		["status", "ts_pre_grn_exit_approved", "non_rm_exit_approved"],
+		["status", "ts_pre_grn_exit_approved", "non_rm_exit_approved", "purchase_receipt"],
 		as_dict=True, ignore=True)
 	# v2.80.2: the same holds for a weighed truck G2 let out before its GRN.
 	updates = {"grn_time": now_datetime()}
+	# A GRN made from the PO for this truck: the first one submitted becomes the truck's GRN.
+	if tok_state and not tok_state.purchase_receipt:
+		updates["purchase_receipt"] = doc.name
 	if not (tok_state and tok_state.status in _EXITED_TOKEN_STATUSES):
 		updates["status"] = STATUS_GRN_CREATED
 	frappe.db.set_value("TS Token", token_name, updates, update_modified=False)
@@ -1545,6 +1551,13 @@ def pr_on_cancel_clear_token(doc, method=None):
 	# Only revert if this PR is still the one linked to the token
 	current_pr = frappe.db.get_value("TS Token", token_name, "purchase_receipt")
 	if current_pr != doc.name:
+		return
+
+	# Another submitted GRN of this truck (made from the PO) takes over; the truck stays where it is.
+	other = frappe.get_all("Purchase Receipt", filters={"ts_token": token_name, "docstatus": 1,
+		"is_return": 0, "name": ["!=", doc.name]}, pluck="name", order_by="creation asc", limit=1)
+	if other:
+		frappe.db.set_value("TS Token", token_name, "purchase_receipt", other[0], update_modified=False)
 		return
 
 	# v2.30.0: a RELEASED truck stays exited — clear the GRN linkage only, so it

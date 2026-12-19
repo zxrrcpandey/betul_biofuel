@@ -12,12 +12,13 @@ def create_custom_fields():
 				"label": "TS Token",
 				"options": "TS Token",
 				"insert_after": "naming_series",
-				"read_only": 1,
+				"read_only": 0,
+				"read_only_depends_on": "eval:doc.docstatus !== 0 || !!doc.ts_gate_entry || !!doc.is_return",
 				"no_copy": 1,
 				"print_hide": 0,
 				"in_standard_filter": 1,
 				"bold": 1,
-				"description": "Linked TS Token (auto-set when GRN is created from TS Gate Entry system)"
+				"description": "Truck of this GRN: set when the GRN is made from the Stores screens or the Token; on a GRN made from the Purchase Order, pick the truck that brought it"
 			},
 			{
 				"fieldname": "ts_gate_entry",
@@ -104,6 +105,16 @@ def create_custom_fields():
 		],
 
 		# ── v2.8.1 Phase B: Purchase Invoice override fields ──
+		"Item": [
+			{
+				"fieldname": "ts_grn_no_supplier_bill",
+				"fieldtype": "Check",
+				"label": "Supplier Invoice not required on GRN",
+				"insert_after": "is_stock_item",
+				"no_copy": 1,
+				"description": "A GRN holding only such items can be submitted without the Supplier Invoice; the bill is entered on the Purchase Invoice. Only the IT Head can change this."
+			},
+		],
 		"Purchase Invoice": [
 			{
 				"fieldname": "ts_qc_override_section",

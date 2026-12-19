@@ -293,7 +293,10 @@ doc_events = {
 			# v2.28 Executive Hold — no GRN against a held PO
 			"trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
 		],
-		"validate": "trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.validate_unique_supplier_bill",
+		"validate": [
+			"trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.validate_unique_supplier_bill",
+			"trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.check_grn_token",
+		],
 		"before_submit": "trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.require_supplier_bill_on_submit",
 		"before_save": [
 			"trustbit_ethanol.ts_gate_entry.stores_receiving_api.pr_before_save_audit_guard",
@@ -323,6 +326,11 @@ doc_events = {
 			"trustbit_ethanol.ts_gate_entry.ts_confidential_po.propagate_confidential_to_child",
 		],
 		"before_submit": "trustbit_ethanol.ts_gate_entry.ts_pi_supplier_invoice_validator.validate_supplier_invoice_match",
+		"on_submit": "trustbit_ethanol.ts_gate_entry.ts_pi_supplier_invoice_validator.copy_bill_to_receipts",
+		"on_cancel": "trustbit_ethanol.ts_gate_entry.ts_pi_supplier_invoice_validator.clear_copied_bill",
+	},
+	"Item": {
+		"validate": "trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.guard_no_bill_tick",
 	},
 	"TS Gate Entry": {
 		"on_update": "trustbit_ethanol.ts_gate_entry.ts_vehicle_origin_propagation.propagate_to_token",
