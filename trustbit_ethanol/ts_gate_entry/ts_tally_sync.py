@@ -96,6 +96,9 @@ def next_batch(program_version=None, machine=None, finished_lease=None):
 		companies = _open_mapped(state)
 		messages = _checks(companies, lease, now)
 		messages += _vouchers(state, companies, lease, now, BATCH - len(messages))
+	if not messages and now - get_datetime(checked) > COMPANIES_RETRY:
+		# Nothing to send: ask Tally again, so a closed Tally shows within about 2 minutes.
+		messages = [_message(f"CO:{lease}", xml.companies_message(), READ_SECONDS)]
 	if not messages:
 		return _answer(WAIT_IDLE)
 	_stamp({"lease": lease, "lease_until": now + LEASE})

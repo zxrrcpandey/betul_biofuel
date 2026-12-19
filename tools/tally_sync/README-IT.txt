@@ -18,7 +18,12 @@ What is needed (once)
   5. Windows Firewall: block the Tally port from every other computer, for example (as administrator):
        New-NetFirewallRule -DisplayName "Tally sync port closed" -Direction Inbound -Protocol TCP -LocalPort 9010 -Action Block
      Only the sync user and the administrators should log on to the server where this Tally runs.
-  6. On the ERP side (done by Trustbit): a key used only for this server, and this server's public
+  6. The server must never sleep or hibernate, and the sync user must not be logged off (a locked screen
+     is fine). Sleep stops the program without any message. For example (as administrator):
+       powercfg /change standby-timeout-ac 0
+       powercfg /change hibernate-timeout-ac 0
+     If the program is silent for more than 5 minutes (08:00-20:00) or 30 minutes (night), or TallyPrime is closed, the ERP shows it in red on Tally Sync Entries.
+  7. On the ERP side (done by Trustbit): a key used only for this server, and this server's public
      address entered in the sync settings' allowed address list.
 
 Install (logged on as the sync user)

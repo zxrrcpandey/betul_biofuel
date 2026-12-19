@@ -28,8 +28,9 @@ frappe.ui.form.on("TS Tally Sync Settings", {
 			frm.set_intro(__("The sync is switched off. Nothing goes to Tally."), "orange");
 		} else if (!frm.doc.last_contact) {
 			frm.set_intro(__("The Tally computer has not been in contact yet."), "red");
-		} else if (moment(frappe.datetime.system_datetime()).diff(moment(frm.doc.last_contact), "minutes") > 15) {
-			frm.set_intro(__("The Tally computer has been silent since {0}.", [frappe.datetime.str_to_user(frm.doc.last_contact)]), "red");
+		} else if (moment(frappe.datetime.system_datetime()).diff(moment(frm.doc.last_contact), "minutes")
+			> (moment(frappe.datetime.system_datetime()).hour() >= 8 && moment(frappe.datetime.system_datetime()).hour() < 20 ? 5 : 30)) {
+			frm.set_intro(__("The Tally computer has been silent since {0}. Nothing goes to Tally until it calls again. IT: check that the Tally server is on and not asleep, and that the sync program runs (see the IT steps).", [frappe.datetime.str_to_user(frm.doc.last_contact)]), "red");
 		} else if (frm.doc.last_tally_problem) {
 			frm.set_intro(frappe.utils.escape_html(frm.doc.last_tally_problem), "red");
 		} else {
