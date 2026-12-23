@@ -244,7 +244,7 @@ def main():
 	made = []
 	try:
 		orig_build = je.build_workbook
-		je.build_workbook = lambda f: 1 / 0
+		je.build_workbook = lambda f, trim=False: 1 / 0
 		try:
 			je.build_for_recipient(stores or md, "2020-01-04", "2020-01-10")
 		finally:
