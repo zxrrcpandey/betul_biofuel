@@ -1,0 +1,825 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-08-28 00:00:03",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "is_submittable": 1,
+ "field_order": [
+  "naming_series",
+  "status",
+  "column_break_status",
+  "challan_date",
+  "company",
+  "cost_center",
+  "project",
+  "scenario_section",
+  "scenario",
+  "document_mode",
+  "sales_invoice",
+  "sales_invoice_date",
+  "column_break_scenario",
+  "reason_detail",
+  "itc_reversal_required",
+  "declaration_text",
+  "remarks",
+  "party_section",
+  "party_type",
+  "supplier",
+  "customer",
+  "party_name",
+  "dispatch_to",
+  "column_break_party",
+  "party_address",
+  "party_address_display",
+  "party_gstin",
+  "is_interstate",
+  "transport_section",
+  "vehicle_number",
+  "transporter",
+  "driver_name",
+  "column_break_transport",
+  "lr_number",
+  "eway_bill_required",
+  "eway_bill_no",
+  "eway_bill_date",
+  "items_section",
+  "items",
+  "totals_section",
+  "total_qty_out",
+  "column_break_totals",
+  "total_taxable_value",
+  "approval_section",
+  "requested_by",
+  "dh_reviewed_by",
+  "dh_reviewed_at",
+  "dh_review_remark",
+  "column_break_approval",
+  "ceo_approved_by",
+  "ceo_approved_at",
+  "ceo_approve_remark",
+  "rejected_by",
+  "rejected_at",
+  "rejection_reason",
+  "issue_section",
+  "issue_photo_1",
+  "issue_photo_2",
+  "column_break_issue",
+  "issued_by",
+  "issued_at",
+  "gate_out_section",
+  "g2_out_by",
+  "g2_out_at",
+  "g2_out_remark",
+  "column_break_gate_out",
+  "g1_out_by",
+  "g1_out_at",
+  "g1_out_remark",
+  "stock_section",
+  "stock_entry",
+  "trail_section",
+  "nrgp_log",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "NRGP-.YY.-.#####",
+   "reqd": 1,
+   "no_copy": 1,
+   "print_hide": 1,
+   "default": "NRGP-.YY.-.#####"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nPending Approval\nApproved\nRejected\nIssued\nOut of Plant\nDispatched - Closed\nCancelled",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "challan_date",
+   "fieldtype": "Date",
+   "label": "Challan Date",
+   "reqd": 1,
+   "set_only_once": 1,
+   "no_copy": 1,
+   "default": "Today",
+   "description": "Rule 55 challan date \u2014 restamped to the actual issue day by Issue Gate Pass (the challan must accompany the movement)."
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "print_hide": 1
+  },
+  {
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "label": "Cost Center",
+   "options": "Cost Center",
+   "reqd": 1,
+   "description": "Charged cost centre \u2014 becomes the Stock Entry header cost centre on the Material Issue at G1 exit."
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project",
+   "print_hide": 1,
+   "description": "Mandatory before Issue when the pass carries any stock item (the Material Issue rows require it \u2014 hook-enforced on every Stock Entry in this app)."
+  },
+  {
+   "fieldname": "scenario_section",
+   "fieldtype": "Section Break",
+   "label": "Movement Type"
+  },
+  {
+   "fieldname": "scenario",
+   "fieldtype": "Select",
+   "label": "Scenario",
+   "options": "\nWarranty Dispatch\nFree Issue\nDisposal\nSale - Invoice Linked",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "document_mode",
+   "fieldtype": "Data",
+   "label": "Document Mode",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "options": "Sales Invoice",
+   "depends_on": "eval:doc.scenario=='Sale - Invoice Linked'",
+   "mandatory_depends_on": "eval:doc.scenario=='Sale - Invoice Linked'",
+   "description": "The statutory document for a Sale movement. Must be SUBMITTED and of the same company; the pass prints its number and never impersonates the invoice."
+  },
+  {
+   "fieldname": "sales_invoice_date",
+   "fieldtype": "Date",
+   "label": "Invoice Date",
+   "fetch_from": "sales_invoice.posting_date",
+   "read_only": 1,
+   "depends_on": "eval:doc.scenario=='Sale - Invoice Linked'"
+  },
+  {
+   "fieldname": "column_break_scenario",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reason_detail",
+   "fieldtype": "Small Text",
+   "label": "Reason / Justification",
+   "reqd": 1,
+   "description": "Why this material is leaving permanently \u2014 audit evidence, printed on the challan for Disposal."
+  },
+  {
+   "fieldname": "itc_reversal_required",
+   "fieldtype": "Check",
+   "label": "ITC Reversal Required (Sec 17(5)(h))",
+   "description": "Auto-checked for Disposal. When set, CEO approval bells Accounts to post the GSTR-3B 4(B)(1) reversal. Editable only while Draft."
+  },
+  {
+   "fieldname": "declaration_text",
+   "fieldtype": "Small Text",
+   "label": "Declaration",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "party_section",
+   "fieldtype": "Section Break",
+   "label": "Consignee"
+  },
+  {
+   "fieldname": "party_type",
+   "fieldtype": "Select",
+   "label": "Party Type",
+   "options": "\nSupplier\nCustomer\nNone (site disposal)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "depends_on": "eval:doc.party_type=='Supplier'",
+   "mandatory_depends_on": "eval:doc.party_type=='Supplier'"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "depends_on": "eval:doc.party_type=='Customer'",
+   "fetch_from": "sales_invoice.customer",
+   "fetch_if_empty": 1,
+   "mandatory_depends_on": "eval:doc.party_type=='Customer'"
+  },
+  {
+   "fieldname": "party_name",
+   "fieldtype": "Data",
+   "label": "Party Name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "dispatch_to",
+   "fieldtype": "Data",
+   "label": "Dispatch To",
+   "depends_on": "eval:doc.party_type=='None (site disposal)'",
+   "description": "Free-text destination when there is no party master (landfill, incinerator, municipal yard).",
+   "mandatory_depends_on": "eval:doc.party_type=='None (site disposal)'"
+  },
+  {
+   "fieldname": "column_break_party",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "party_address",
+   "fieldtype": "Link",
+   "label": "Party Address",
+   "options": "Address"
+  },
+  {
+   "fieldname": "party_address_display",
+   "fieldtype": "Small Text",
+   "label": "Address",
+   "read_only": 1
+  },
+  {
+   "fieldname": "party_gstin",
+   "fieldtype": "Data",
+   "label": "Party GSTIN",
+   "fetch_from": "party_address.gstin",
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_interstate",
+   "fieldtype": "Check",
+   "label": "Inter-State Movement",
+   "read_only": 1,
+   "description": "Derived from consignor vs consignee GSTIN state codes. Drives the e-way bill threshold (\u20b950k inter-state / \u20b91L intra-MP).",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "transport_section",
+   "fieldtype": "Section Break",
+   "label": "Transport",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "vehicle_number",
+   "fieldtype": "Data",
+   "label": "Vehicle Number",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "transporter",
+   "fieldtype": "Link",
+   "label": "Transporter",
+   "options": "TS Transport Master",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "driver_name",
+   "fieldtype": "Data",
+   "label": "Driver Name",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "column_break_transport",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "lr_number",
+   "fieldtype": "Data",
+   "label": "LR Number",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "eway_bill_required",
+   "fieldtype": "Check",
+   "label": "E-Way Bill Required",
+   "read_only": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "eway_bill_no",
+   "fieldtype": "Data",
+   "label": "E-Way Bill No",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "eway_bill_date",
+   "fieldtype": "Date",
+   "label": "E-Way Bill Date",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break",
+   "label": "Items"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "TS NRGP Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "totals_section",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "total_qty_out",
+   "fieldtype": "Float",
+   "label": "Total Qty Out",
+   "read_only": 1,
+   "no_copy": 1,
+   "default": "0",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "column_break_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_taxable_value",
+   "fieldtype": "Currency",
+   "label": "Total Taxable Value",
+   "read_only": 1,
+   "no_copy": 1,
+   "default": "0",
+   "allow_on_submit": 1,
+   "permlevel": 1,
+   "description": "Sum of line amounts. Permlevel 1 hides it from gate staff on desk/REST/report; the PRINTED Rule 55 challan legitimately carries it because Rule 55(1) mandates taxable value on the challan \u2014 deliberate, documented boundary (do NOT 'fix' by masking the print)."
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "dh_reviewed_by",
+   "fieldtype": "Link",
+   "label": "DH Reviewed By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "dh_reviewed_at",
+   "fieldtype": "Datetime",
+   "label": "DH Reviewed At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "dh_review_remark",
+   "fieldtype": "Data",
+   "label": "DH Remark",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "ceo_approved_by",
+   "fieldtype": "Link",
+   "label": "CEO Approved By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "ceo_approved_at",
+   "fieldtype": "Datetime",
+   "label": "CEO Approved At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "ceo_approve_remark",
+   "fieldtype": "Data",
+   "label": "CEO Remark",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "rejected_by",
+   "fieldtype": "Link",
+   "label": "Rejected By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "rejected_at",
+   "fieldtype": "Datetime",
+   "label": "Rejected At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "rejection_reason",
+   "fieldtype": "Small Text",
+   "label": "Rejection Reason",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "issue_section",
+   "fieldtype": "Section Break",
+   "label": "Issue",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "issue_photo_1",
+   "fieldtype": "Attach Image",
+   "label": "Issue Photo 1",
+   "allow_on_submit": 1,
+   "description": "Photo evidence of the outgoing material \u2014 required before Issue."
+  },
+  {
+   "fieldname": "issue_photo_2",
+   "fieldtype": "Attach Image",
+   "label": "Issue Photo 2",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "column_break_issue",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "issued_by",
+   "fieldtype": "Link",
+   "label": "Issued By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "issued_at",
+   "fieldtype": "Datetime",
+   "label": "Issued At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "gate_out_section",
+   "fieldtype": "Section Break",
+   "label": "Gate Endorsement \u2014 OUT",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "g2_out_by",
+   "fieldtype": "Link",
+   "label": "G2 Out By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "g2_out_at",
+   "fieldtype": "Datetime",
+   "label": "G2 Out At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "g2_out_remark",
+   "fieldtype": "Data",
+   "label": "G2 Out Remark",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "column_break_gate_out",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "g1_out_by",
+   "fieldtype": "Link",
+   "label": "G1 Out By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "g1_out_at",
+   "fieldtype": "Datetime",
+   "label": "G1 Out At",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "g1_out_remark",
+   "fieldtype": "Data",
+   "label": "G1 Out Remark",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "stock_section",
+   "fieldtype": "Section Break",
+   "label": "Stock",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "label": "Stock Entry",
+   "options": "Stock Entry",
+   "print_hide": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "trail_section",
+   "fieldtype": "Section Break",
+   "label": "Activity Trail",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "nrgp_log",
+   "fieldtype": "Table",
+   "label": "Trail",
+   "options": "TS Approval Log",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "options": "TS Non Returnable Gate Pass",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-08-28 00:00:03",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS Non Returnable Gate Pass",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "IT Head",
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Stores Manager",
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Stores User",
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "submit": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "G2 Gate Operator",
+   "read": 1
+  },
+  {
+   "role": "G1 Security",
+   "read": 1
+  },
+  {
+   "role": "Department Head",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "AVP",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "CEO",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "MD",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Purchase User",
+   "read": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "IT Head",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Stores Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Stores User",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "CEO",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "MD",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "AVP",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Department Head",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Purchase User",
+   "permlevel": 1,
+   "read": 1
+  }
+ ],
+ "search_fields": "scenario,party_name,status",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "title_field": "party_name",
+ "track_changes": 1,
+ "states": [
+  {
+   "title": "Pending Approval",
+   "color": "Orange"
+  },
+  {
+   "title": "Approved",
+   "color": "Blue"
+  },
+  {
+   "title": "Rejected",
+   "color": "Red"
+  },
+  {
+   "title": "Issued",
+   "color": "Yellow"
+  },
+  {
+   "title": "Out of Plant",
+   "color": "Purple"
+  },
+  {
+   "title": "Dispatched - Closed",
+   "color": "Green"
+  },
+  {
+   "title": "Cancelled",
+   "color": "Red"
+  }
+ ]
+}

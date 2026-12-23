@@ -1,0 +1,61 @@
+{
+ "actions": [],
+ "allow_import": 0,
+ "allow_rename": 0,
+ "autoname": "field:department_name",
+ "creation": "2026-11-05 16:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "department_name",
+  "is_all_heads",
+  "disabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "department_name",
+   "fieldtype": "Data",
+   "label": "Department",
+   "reqd": 1,
+   "unique": 1,
+   "bold": 1,
+   "in_list_view": 1,
+   "description": "Users get their form through a User Permission on this department (Applicable For: TS MST Form)."
+  },
+  {
+   "default": "0",
+   "fieldname": "is_all_heads",
+   "fieldtype": "Check",
+   "label": "All heads (single form)",
+   "in_list_view": 1,
+   "description": "Tick on exactly one department: the one form used when a month is filled as a single form."
+  },
+  {
+   "default": "0",
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled",
+   "in_list_view": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-05 16:00:00",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS MST Department",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "read": 1, "write": 1, "report": 1, "role": "System Manager"},
+  {"create": 1, "delete": 1, "read": 1, "write": 1, "report": 1, "role": "Accounts Manager"},
+  {"read": 1, "role": "Accounts User"},
+  {"read": 1, "role": "TS MST User"},
+  {"read": 1, "role": "CEO"},
+  {"read": 1, "role": "MD"}
+ ],
+ "sort_field": "department_name",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 1
+}

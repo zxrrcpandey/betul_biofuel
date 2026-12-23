@@ -526,6 +526,10 @@ def _classify_receivable(tok, ge, insp_label):
 		# v2.67.0 — any token with an inspection is gated (exemption is by item group).
 		if _inspection_blocks_grn(insp_label, gate_enabled):
 			return no("Inspection is '{0}' — waiting for the requester's verification.".format(insp_label))
+		from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import waiting_reason
+		waiting = waiting_reason(tok.get("name"))
+		if waiting:
+			return no(waiting)
 		if _released:
 			return {"receivable": True, "grn_path": "A",
 					"reason": "Released to exit before GRN — receive via Grain section (PO link pending)."}
@@ -1011,6 +1015,7 @@ def create_grn_for_weighed_token(token_name, manual_qty_per_po=None):
 		# Some PO items have project=NULL — ERPNext rejects mixed project values
 		# in the same PR. Header-level project is the source of truth.
 		item_po_project = frappe.db.get_value("Purchase Order", item_po_name, "project") or po.project or ""
+		item_po_cc = frappe.db.get_value("Purchase Order", item_po_name, "cost_center") or po.cost_center
 
 		pr_items.append({
 			"item_code": ge_item["item_code"],
@@ -1023,6 +1028,8 @@ def create_grn_for_weighed_token(token_name, manual_qty_per_po=None):
 			"purchase_order": item_po_name,
 			"purchase_order_item": po_item.name if po_item else None,
 			"project": item_po_project,
+			# Without it ERPNext fills the company default (Main).
+			"cost_center": item_po_cc,
 			"ts_delivery_location": (po_item.ts_delivery_location if po_item else "") or "",
 			"ts_item_remark": (po_item.ts_item_remark if po_item else "") or "",
 			# v2.9.8.35 — propagate MR link so MR per_received updates on PR submit.
@@ -1277,6 +1284,7 @@ def create_grn_for_non_weighing_token(token_name):
 
 		# v2.8.1.2: propagate PO HEADER project (see Section A comment)
 		item_po_project = frappe.db.get_value("Purchase Order", item_po_name, "project") or po.project or ""
+		item_po_cc = frappe.db.get_value("Purchase Order", item_po_name, "cost_center") or po.cost_center
 
 		pr_items.append({
 			"item_code": ge_item.item_code,
@@ -1289,6 +1297,8 @@ def create_grn_for_non_weighing_token(token_name):
 			"purchase_order": item_po_name,
 			"purchase_order_item": po_item.name if po_item else None,
 			"project": item_po_project,
+			# Without it ERPNext fills the company default (Main).
+			"cost_center": item_po_cc,
 			"ts_delivery_location": delivery_location,
 			"ts_item_remark": item_remark,
 			# v2.9.8.35 — propagate MR link so MR per_received updates on PR submit.
@@ -1538,6 +1548,9 @@ def pr_on_submit_update_token(doc, method=None):
 	if not (tok_state and tok_state.status in _EXITED_TOKEN_STATUSES):
 		updates["status"] = STATUS_GRN_CREATED
 	frappe.db.set_value("TS Token", token_name, updates, update_modified=False)
+
+	from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import refresh_deduction_sheet
+	refresh_deduction_sheet(doc)
 
 
 def pr_on_cancel_clear_token(doc, method=None):

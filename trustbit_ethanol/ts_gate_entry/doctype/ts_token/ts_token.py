@@ -15,8 +15,11 @@ NON_RM_PURPOSE = "Non-Raw Material"
 # 1 Nov 2026): G2 only — Stores has no exit power. G2 normally does it in the
 # same click as "Record G2 Exit" (see _g2_exit_kind).
 G2_EXIT_ROLES = (TWO_PASS_G2_ROLE,)
-# Who may press Mark Exit on a Stock OUT dispatch vehicle (v2.80.0).
-MARK_EXIT_MATERIAL_ROLES = (TWO_PASS_G1_ROLE, TWO_PASS_G2_ROLE, "IT Head", "System Manager")
+# Who may link the Sales Invoice and let a Stock OUT (sales) truck out (v2.86.0):
+# G2; IT Head / System Manager only as break-glass, like Record G2 Exit.
+MARK_EXIT_MATERIAL_ROLES = (TWO_PASS_G2_ROLE, "IT Head", "System Manager")
+# Invoice vs weighbridge: within this many percent the truck goes (with a bell).
+SALES_OUT_TOLERANCE_PCT = 0.5
 # Statuses that mean the vehicle has already left — never re-process exit from these.
 _EXITED_STATUSES = ("Plant Exited", "Campus Exited", "Exited")
 
@@ -375,6 +378,7 @@ class TSToken(Document):
 			# v2.8.1.2: propagate PO HEADER project to PR item (uniform across rows).
 			# ERPNext PR validation rejects mixed project values in the same PR.
 			item_po_project = frappe.db.get_value("Purchase Order", item_po_name, "project") or po.project or ""
+			item_po_cc = frappe.db.get_value("Purchase Order", item_po_name, "cost_center") or po.cost_center
 
 			pr_item = {
 				"item_code": ge_item.item_code,
@@ -387,6 +391,8 @@ class TSToken(Document):
 				"purchase_order": item_po_name,
 				"purchase_order_item": po_item_name,
 				"project": item_po_project,
+				# Without it ERPNext fills the company default (Main).
+				"cost_center": item_po_cc,
 				"ts_delivery_location": ts_delivery_location,
 				"ts_item_remark": ts_item_remark,
 			}
@@ -442,7 +448,7 @@ class TSToken(Document):
 		return {"purchase_receipt": pr.name, "docstatus": pr.docstatus}
 
 	@frappe.whitelist(methods=["POST"])
-	def mark_exit(self):
+	def mark_exit(self, sales_invoice=None, confirm_mismatch=0):
 		# v2.9.8.20: Raw Material tokens ALWAYS use the two-step exit
 		# (Record G2 Exit → Record G1 Final Exit). mark_exit is for
 		# (a) Gate Pass tokens (visitors), and (b) Stock OUT dispatch.
@@ -460,7 +466,7 @@ class TSToken(Document):
 			if ge_dir != "Stock OUT" or self.stock_direction != "Stock OUT":
 				frappe.throw(_("Mark Exit is only for Stock OUT dispatch vehicles. Use 'Record G2 Exit' for this vehicle."))
 			if not set(MARK_EXIT_MATERIAL_ROLES).intersection(frappe.get_roles()):
-				frappe.throw(_("Only G1 / G2 gate staff can mark a dispatch vehicle as exited."), frappe.PermissionError)
+				frappe.throw(_("Only G2 can link the Sales Invoice and let a sales truck out."), frappe.PermissionError)
 		if self.entry_type == "Material" and (self.purpose == "Raw Material" or _two_pass_flag_on()):
 			frappe.throw(
 				"This token uses the two-step gate exit flow. Use 'Record G2 Exit' "
@@ -521,9 +527,12 @@ class TSToken(Document):
 			# Update TS Visitor stats
 			self._update_visitor_stats(campus_minutes)
 		else:
-			# Stock OUT: create Delivery Note on exit
+			# Stock OUT: G2 links the Sales Invoice here; the Delivery Note is made
+			# before the truck is marked out. "wait" / "confirm" leave it inside.
 			if self.stock_direction == "Stock OUT":
-				self._create_delivery_note()
+				result = self._sales_out_exit(sales_invoice, cint(confirm_mismatch))
+				if result.get("status") != "exited":
+					return result
 
 			self.status = "Exited"
 			self.db_set({
@@ -532,6 +541,8 @@ class TSToken(Document):
 			})
 			self._update_vehicle_master()
 			self._update_transport_master()
+			if self.stock_direction == "Stock OUT":
+				return result
 
 	@frappe.whitelist()
 	def g2_log_entry(self):
@@ -636,101 +647,211 @@ class TSToken(Document):
 		known = {"Quintal": 100, "MT": 1000, "Ton": 1000, "Gram": 0.001}
 		return known.get(uom)
 
-	def _create_delivery_note(self):
-		"""Create Delivery Note for Stock OUT on exit."""
-		gate_entry = frappe.db.get_value(
-			"TS Gate Entry",
-			{"token_number": self.name, "docstatus": 1},
-			["name", "sales_invoice"],
-			as_dict=True
-		)
-		if not gate_entry or not gate_entry.sales_invoice:
-			frappe.throw("No submitted Gate Entry with Sales Invoice found for this token")
+	def _sales_out_exit(self, si_name, confirm):
+		"""v2.86.0 — G2 links the Sales Invoice at exit. The loaded weight is checked
+		against the invoice, the Delivery Note is made from the invoice, then the
+		truck may go. Returns {"status": "exited" | "wait" | "confirm", "message"}."""
+		si_name = (si_name or "").strip()
+		if not si_name:
+			frappe.throw(_("Pick the Sales Invoice for this truck."))
+		# One exit per truck: lock the token row and read its status again (L362).
+		row = frappe.db.sql("SELECT status FROM `tabTS Token` WHERE name = %s FOR UPDATE", self.name)
+		if not row or row[0][0] not in ("Gross Recorded", "Dispatch Ready"):
+			frappe.throw(_("This truck is not ready to leave (status {0}).").format(row[0][0] if row else "-"))
+		# One invoice per weighing: the Gate Entry's invoice is set only here and
+		# cannot be cleared after submit, so a token status put back by hand
+		# cannot let a second invoice out on the same weighing.
+		# A cancelled entry keeps its invoice too, so cancel + amend cannot reopen it.
+		ges = frappe.db.sql("""SELECT name, sales_invoice, docstatus FROM `tabTS Gate Entry`
+			WHERE token_number = %s AND docstatus IN (1, 2) AND stock_direction = 'Stock OUT'
+			FOR UPDATE""", self.name, as_dict=True)
+		shipped = [g.sales_invoice for g in ges if g.sales_invoice]
+		if shipped:
+			frappe.throw(_("This truck already left with Sales Invoice {0}.").format(shipped[0]))
+		live = [g.name for g in ges if g.docstatus == 1]
+		if len(live) != 1:
+			frappe.throw(_("This truck needs exactly one submitted Stock OUT Gate Entry (found {0}).").format(len(live)))
+		ge = live[0]
 
-		si = frappe.get_doc("Sales Invoice", gate_entry.sales_invoice)
+		si = self._sales_out_invoice(si_name)
+		# The invoice (and its e-way bill) must name this truck.
+		def _plate(v):
+			return "".join(ch for ch in (v or "").upper() if ch.isalnum())
+		if not _plate(si.get("vehicle_no")) or _plate(si.get("vehicle_no")) != _plate(self.vehicle_number):
+			frappe.throw(_("Vehicle number on Sales Invoice {0} is '{1}', but this truck is '{2}'. "
+				"Ask Accounts to correct the invoice; the truck waits at G2.").format(
+				si.name, frappe.utils.escape_html(si.get("vehicle_no") or "-"),
+				frappe.utils.escape_html(self.vehicle_number or "-")))
+		net_kg = self._sales_out_net_kg()
+		stock_rows, inv_kg = self._sales_out_invoice_kg(si)
+		diff_pct = (net_kg - inv_kg) / inv_kg * 100
+		if abs(net_kg - inv_kg) < 1:
+			band = "same"
+		elif abs(diff_pct) <= SALES_OUT_TOLERANCE_PCT:
+			band = "within"
+		else:
+			band = "over"
+		mode = _sales_out_setting("ts_sales_out_qty_mismatch", ("Block", "Warn", "Allow"), "Block")
+		figures = _("Invoice {0}: {1} kg. Weighbridge net: {2} kg. Difference: {3}%.").format(
+			si.name, flt(inv_kg, 2), flt(net_kg, 2), "{0:+.2f}".format(diff_pct))
 
-		# Get weighbridge net weight
-		wb_log = frappe.db.get_value(
-			"TS Weighbridge Log",
-			{"token_number": self.name},
-			["gross_weight", "tare_weight", "net_weight"],
-			as_dict=True
-		)
+		if band == "over" and mode == "Block":
+			self._sales_out_bell(si, figures, "truck held at G2")
+			return {"status": "wait", "message": figures + " " + _(
+				"More than {0}% apart: the truck waits at G2 until Accounts corrects the invoice. "
+				"MD and Sales Manager have been told.").format(SALES_OUT_TOLERANCE_PCT)}
+		if band == "over" and mode == "Warn" and not confirm:
+			return {"status": "confirm", "message": figures + " " + _(
+				"More than {0}% apart. Let the truck go anyway? MD and Sales Manager will be told.").format(
+					SALES_OUT_TOLERANCE_PCT)}
 
-		# Build DN items from SI items
-		dn_items = []
-		gate_entry_items = frappe.get_all(
-			"TS Gate Entry Item",
-			filters={"parent": gate_entry.name},
-			fields=["item_code", "item_name", "ordered_qty", "uom"]
-		)
+		dn = self._sales_out_make_dn(si, stock_rows, net_kg, inv_kg)
+		# Only after the Delivery Note is submitted (L288).
+		frappe.db.set_value("TS Gate Entry", ge,
+			{"sales_invoice": si.name, "customer_name": si.customer_name}, update_modified=False)
+		self.db_set("delivery_note", dn.name)
+		if band != "same":
+			self._sales_out_bell(si, figures, "truck let out, Delivery Note " + dn.name)
+		note = _("Sales Invoice {0} linked at exit by {1}. {2} Setting: {3}. Delivery Note {4}.").format(
+			si.name, frappe.session.user, figures, mode, dn.name)
+		if band == "over" and mode == "Warn":
+			note += " " + _("G2 confirmed the difference.")
+		self.add_comment("Comment", note)
+		return {"status": "exited", "delivery_note": dn.name,
+			"message": _("Delivery Note {0} made. Truck marked out.").format(dn.name)}
 
-		net_weight_kg = flt(wb_log.net_weight) if wb_log and wb_log.net_weight else 0
+	def _sales_out_invoice(self, si_name):
+		"""The invoice must be submitted, not a credit note, Update Stock off and not
+		yet used or delivered. Locking reads, so two trucks cannot take one invoice."""
+		if not frappe.db.sql("SELECT name FROM `tabSales Invoice` WHERE name = %s FOR UPDATE", si_name):
+			frappe.throw(_("Sales Invoice {0} not found.").format(frappe.utils.escape_html(si_name)))
+		si = frappe.get_doc("Sales Invoice", si_name)
+		if si.docstatus != 1:
+			frappe.throw(_("Sales Invoice {0} is not submitted.").format(si.name))
+		if cint(si.is_return):
+			frappe.throw(_("Sales Invoice {0} is a credit note.").format(si.name))
+		if cint(si.update_stock):
+			frappe.throw(_("Sales Invoice {0} has Update Stock ticked, so the stock already left with "
+				"the invoice. Ask Accounts for an invoice without Update Stock.").format(si.name))
+		used = frappe.db.sql("""SELECT token_number FROM `tabTS Gate Entry`
+			WHERE sales_invoice = %s AND docstatus = 1 AND stock_direction = 'Stock OUT'
+			AND token_number != %s LIMIT 1 FOR UPDATE""",
+			(si.name, self.name))
+		if used:
+			frappe.throw(_("Sales Invoice {0} is already linked to truck {1}.").format(si.name, used[0][0]))
+		delivered = frappe.db.sql("""SELECT dn.name FROM `tabDelivery Note Item` dni
+			JOIN `tabDelivery Note` dn ON dn.name = dni.parent
+			WHERE dni.against_sales_invoice = %s AND dn.docstatus = 1 LIMIT 1 FOR UPDATE""", si.name)
+		if delivered or any(it.delivery_note or it.dn_detail for it in si.items):
+			frappe.throw(_("Sales Invoice {0} is already delivered.").format(si.name))
+		return si
 
-		for ge_item in gate_entry_items:
-			# Proportional weight distribution
-			if len(gate_entry_items) == 1:
-				weight_kg = net_weight_kg
-			else:
-				total_ordered = sum(flt(i.ordered_qty) for i in gate_entry_items)
-				proportion = flt(ge_item.ordered_qty) / total_ordered if total_ordered else 1
-				weight_kg = net_weight_kg * proportion
+	def _sales_out_net_kg(self):
+		row = frappe.db.sql("""SELECT net_weight FROM `tabTS Weighbridge Log`
+			WHERE token_number = %s AND status = 'Completed' ORDER BY modified DESC LIMIT 1""", self.name)
+		net = flt(row[0][0]) if row else 0
+		if net <= 0:
+			frappe.throw(_("No completed weighbridge net weight for this truck."))
+		return net
 
-			item_uom = ge_item.uom or "Kg"
-			if item_uom == "Kg":
-				qty = weight_kg
-			else:
-				conversion_factor = self._get_uom_conversion_to_kg(ge_item.item_code, item_uom)
-				if conversion_factor and flt(conversion_factor) > 0:
-					qty = flt(weight_kg / conversion_factor, 3)
-				else:
-					qty = weight_kg
-					item_uom = "Kg"
+	def _sales_out_invoice_kg(self, si):
+		"""Kg on the invoice's stock rows. A row without a warehouse or a unit that
+		does not convert to kg stops here, naming the item."""
+		from trustbit_ethanol.ts_gate_entry.stores_receiving_api import _is_kg_uom
+		rows, total = [], 0.0
+		for it in si.items:
+			if not cint(frappe.get_cached_value("Item", it.item_code, "is_stock_item")):
+				continue
+			if not it.warehouse:
+				frappe.throw(_("Row {0} ({1}) of Sales Invoice {2} has no warehouse.").format(
+					it.idx, it.item_code, si.name))
+			factor = 1.0 if _is_kg_uom(it.uom) else flt(self._get_uom_conversion_to_kg(it.item_code, it.uom))
+			if factor <= 0:
+				frappe.throw(_("Item {0} is sold in {1}, which has no kg figure. Add the kg per {1} "
+					"in the item master so the truck can be checked.").format(it.item_code, it.uom))
+			rows.append(it.name)
+			total += flt(it.qty) * factor
+		if not rows or total <= 0:
+			frappe.throw(_("Sales Invoice {0} has no stock item to send.").format(si.name))
+		return rows, total
 
-			# Find matching SI item for rate and reference
-			si_item = frappe.db.get_value(
-				"Sales Invoice Item",
-				{"parent": si.name, "item_code": ge_item.item_code},
-				["name", "rate", "warehouse"],
-				as_dict=True
-			)
+	def _sales_out_make_dn(self, si, stock_rows, net_kg, inv_kg):
+		"""ERPNext's own Sales Invoice -> Delivery Note map (make_delivery_note), run
+		without its permission check: G2 has no Sales Invoice rights and the checks
+		above have already been made. Each row keeps the invoice's unit and warehouse."""
+		from frappe.model.mapper import get_mapped_doc
 
-			dn_items.append({
-				"item_code": ge_item.item_code,
-				"item_name": ge_item.item_name,
-				"qty": qty if qty > 0 else flt(ge_item.ordered_qty),
-				"uom": item_uom,
-				"rate": flt(si_item.rate) if si_item else 0,
-				"warehouse": si_item.warehouse if si_item else None,
-				"against_sales_invoice": si.name,
-				"si_detail": si_item.name if si_item else None,
-			})
+		def set_missing_values(source, target):
+			target.flags.ignore_permissions = True  # customer details: G2 cannot read Customer
+			target.run_method("set_missing_values")
+			target.run_method("set_po_nos")
+			target.run_method("calculate_taxes_and_totals")
 
-		settings = frappe.get_single("TS Settings")
+		def update_item(source_doc, target_doc, source_parent):
+			target_doc.qty = flt(source_doc.qty) - flt(source_doc.delivered_qty)
+			target_doc.stock_qty = target_doc.qty * flt(source_doc.conversion_factor)
+			target_doc.base_amount = target_doc.qty * flt(source_doc.base_rate)
+			target_doc.amount = target_doc.qty * flt(source_doc.rate)
 
-		dn = frappe.get_doc({
-			"doctype": "Delivery Note",
-			"customer": si.customer,
-			"customer_name": si.customer_name,
-			"posting_date": getdate(),
-			"company": si.company,
-			"currency": si.currency,
-			"selling_price_list": si.selling_price_list,
-			"set_warehouse": settings.default_warehouse,
-			"items": dn_items,
-		})
+		dn = get_mapped_doc("Sales Invoice", si.name, {
+			"Sales Invoice": {"doctype": "Delivery Note", "validation": {"docstatus": ["=", 1]}},
+			"Sales Invoice Item": {
+				"doctype": "Delivery Note Item",
+				"field_map": {"name": "si_detail", "parent": "against_sales_invoice",
+					"serial_no": "serial_no", "sales_order": "against_sales_order",
+					"so_detail": "so_detail", "cost_center": "cost_center"},
+				"postprocess": update_item,
+				"condition": lambda doc: doc.delivered_by_supplier != 1
+					and not doc.dn_detail and doc.qty - doc.delivered_qty > 0,
+			},
+			"Sales Taxes and Charges": {"doctype": "Sales Taxes and Charges", "reset_value": True},
+			"Sales Team": {"doctype": "Sales Team", "field_map": {"incentives": "incentives"},
+				"add_if_empty": True},
+		}, None, set_missing_values, ignore_permissions=True)
+
+		if _sales_out_setting("ts_sales_out_dn_qty", ("Invoice Qty", "Weighbridge Qty"),
+				"Invoice Qty") == "Weighbridge Qty":
+			ratio = min(net_kg / inv_kg, 1.0)  # a DN can never pass its invoice row
+			for it in dn.items:
+				if it.si_detail in stock_rows:
+					it.qty = flt(it.qty * ratio, it.precision("qty"))
+					it.stock_qty = it.qty * flt(it.conversion_factor)
+			dn.run_method("calculate_taxes_and_totals")
+
+		for dn_field, token_field in (("ts_vehicle_number", "vehicle_number"),
+				("ts_driver_name", "driver_name"), ("ts_driver_mobile", "driver_mobile"),
+				("ts_driver_license_number", "driver_license_number")):
+			if dn.meta.has_field(dn_field) and self.get(token_field):
+				dn.set(dn_field, self.get(token_field))
 
 		dn.flags.ignore_permissions = True
-		dn.insert()
-		dn.submit()
+		try:
+			dn.insert()
+			dn.submit()
+		except Exception as e:
+			frappe.clear_messages()
+			frappe.throw(_("Delivery Note could not be made: {0}. The truck waits at G2.").format(
+				frappe.utils.strip_html(str(e))))
+		return dn
 
-		self.db_set("delivery_note", dn.name)
-
-		frappe.msgprint(
-			f"Delivery Note <b>{dn.name}</b> created and submitted",
-			title="Delivery Note Created",
-			indicator="green"
-		)
+	def _sales_out_bell(self, si, figures, outcome):
+		"""Bell to MD + Sales Manager (TS Notification Audience). Once per truck,
+		invoice and outcome. Never stops the exit (L238/L276)."""
+		try:
+			from trustbit_ethanol.ts_gate_entry.ts_notification_routing import audience
+			from trustbit_ethanol.ts_gate_entry.ts_rgp_overdue import _bell_once
+			users = audience("sales_out_qty_mismatch", raised_by=si.owner)
+			if users:
+				prefix = "Sales truck qty differs — {0} — {1} — {2}".format(self.name, si.name, outcome)
+				_bell_once(users, prefix, "{0}<br>{1}: {2} ({3})".format(
+					frappe.utils.escape_html(figures), _("Vehicle"),
+					frappe.utils.escape_html(self.vehicle_number or "-"),
+					frappe.utils.escape_html(si.customer_name or "")),
+					doctype="TS Token", docname=self.name, dedupe_prefix=prefix)
+		except Exception:
+			frappe.log_error(title="Sales truck bell failed: {0}".format(self.name),
+				message=frappe.get_traceback()[:2000])
+			frappe.clear_messages()
 
 	def _update_vehicle_master(self):
 		if not self.vehicle_number or not frappe.db.exists("TS Vehicle Master", self.vehicle_number):
@@ -1089,3 +1210,38 @@ def approve_pre_grn_exit(token_name):
 		"ts_pre_grn_exit_approved_at": now_datetime(),
 	})
 	return {"ok": True, "token": token_name, "released": True}
+
+
+def _sales_out_setting(field, allowed, default):
+	"""A Sales-truck setting on TS Settings (read from tabSingles, as
+	_po_route_by_cost_center). Blank, unknown or a read error = the default."""
+	try:
+		val = frappe.db.sql(
+			"SELECT value FROM `tabSingles` WHERE doctype = 'TS Settings' AND field = %s LIMIT 1", field)
+		val = (val[0][0] or "") if val else ""
+	except Exception:
+		frappe.clear_messages()
+		val = ""
+	return val if val in allowed else default
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def sales_out_invoice_search(doctype, txt, searchfield, start, page_len, filters):
+	"""Picker for "Link Sales Invoice & Exit": submitted invoices that are not a
+	credit note, have Update Stock off and are not yet linked or delivered."""
+	frappe.only_for(MARK_EXIT_MATERIAL_ROLES)
+	return frappe.db.sql("""SELECT si.name, si.customer_name, si.posting_date, si.total_qty
+		FROM `tabSales Invoice` si
+		WHERE si.docstatus = 1 AND si.is_return = 0 AND si.update_stock = 0
+		AND (si.name LIKE %(txt)s OR si.customer_name LIKE %(txt)s)
+		AND NOT EXISTS (SELECT 1 FROM `tabTS Gate Entry` ge
+			WHERE ge.sales_invoice = si.name AND ge.docstatus = 1 AND ge.stock_direction = 'Stock OUT')
+		AND NOT EXISTS (SELECT 1 FROM `tabDelivery Note Item` dni
+			JOIN `tabDelivery Note` dn ON dn.name = dni.parent
+			WHERE dni.against_sales_invoice = si.name AND dn.docstatus = 1)
+		AND NOT EXISTS (SELECT 1 FROM `tabSales Invoice Item` sii
+			WHERE sii.parent = si.name AND IFNULL(sii.delivery_note, '') != '')
+		ORDER BY si.creation DESC
+		LIMIT %(start)s, %(page_len)s""",
+		{"txt": "%{0}%".format(txt or ""), "start": cint(start), "page_len": cint(page_len) or 20})

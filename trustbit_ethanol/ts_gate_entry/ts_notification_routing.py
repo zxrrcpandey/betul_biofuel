@@ -123,6 +123,9 @@ EVENTS = {
     "token_journey_weekly": {"label": "Token Journey Excel (every Saturday 09:00)",
                              "applies": ("team", "it_head"), "default": ("team",),
                              "team_roles": ("MD",)},
+    "sales_out_qty_mismatch": {"label": "Sales truck: invoice quantity differs from the weighbridge",
+                               "applies": ("raised_by", "team", "it_head"), "default": ("team",),
+                               "team_roles": ("MD", "Sales Manager")},
 }
 
 

@@ -210,6 +210,17 @@ website_route_rules = [
 on_session_creation = [
 	"trustbit_ethanol.ts_gate_entry.ts_user_management.check_force_password_change",
 	"trustbit_ethanol.ts_gate_entry.ts_exec_login_alert.on_session_creation_login_alert",
+	"trustbit_ethanol.ts_gate_entry.ts_session_extend.stamp_exec_session_expiry",
+]
+
+# v2.50.0 — CEO/MD 7-day idle sessions (exec session extension). Re-issues the
+# sid cookie with a longer max_age; after_request hooks run BEFORE
+# process_response()/flush_cookies (frappe/app.py:152 vs :158) so this write
+# wins. append_hook EXTENDS frappe's own after_request list, never replaces
+# it. Entirely fail-soft and inert unless site_config carries
+# ts_exec_session_days >= 1.
+after_request = [
+	"trustbit_ethanol.ts_gate_entry.ts_session_extend.extend_exec_session_cookie",
 ]
 
 # Frappe lets a reader rename any record (validate_rename=false); same fix as upstream 79ae1a50a1.
@@ -292,6 +303,8 @@ doc_events = {
 			"trustbit_ethanol.ts_gate_entry.ts_vehicle_origin_propagation.pr_backfill_vehicle",
 			# v2.28 Executive Hold — no GRN against a held PO
 			"trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
+			# Grain: quality check needed, then accepted + Non Accepted rows (TS Settings switch, off by default)
+			"trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn.split_receipt",
 		],
 		"validate": [
 			"trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.validate_unique_supplier_bill",
@@ -360,7 +373,10 @@ doc_events = {
 	},
 	# v2.28 Executive Hold — no payment against a held PO (core has no On-Hold check on PE)
 	"Payment Entry": {
-		"validate": "trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
+		"validate": [
+			"trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
+			"trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn.warn_open_debit_note",
+		],
 	},
 	# v2.32.0 — Executive PWA lock-screen alerts. Hooking the bell row itself
 	# means EVERY existing producer (approval hub, escalations, budget,
@@ -468,6 +484,7 @@ after_migrate = [
 	"trustbit_ethanol.ts_gate_entry.setup.seed_navbar_website_settings",
 	"trustbit_ethanol.ts_gate_entry.setup.seed_over_receipt_allowance",
 	"trustbit_ethanol.ts_gate_entry.doctype.ts_cc_approval_config.ts_cc_approval_config.cleanup_unrestricted_user_permissions",
+	"trustbit_ethanol.ts_gate_entry.doctype.ts_cc_approval_config.ts_cc_approval_config.backfill_creator_user_permissions",
 	"trustbit_ethanol.ts_gate_entry.setup_rst.seed_rst_custom_fields",
 	"trustbit_ethanol.ts_gate_entry.setup_two_pass_gates.seed_two_pass_gate_fields",
 	"trustbit_ethanol.ts_gate_entry.setup_two_pass_gates.patch_number_card_exited_filters",
@@ -530,8 +547,14 @@ after_migrate = [
 	"trustbit_ethanol.ts_gate_entry.setup_rfq_dimensions.seed_rfq_dimension_fields",
 	# v2.43.1 — CEO/MD read-only access to the audit trail (Version / Activity Log / Comment / View Log / Access Log)
 	"trustbit_ethanol.ts_gate_entry.setup_activity_trail_perms.seed_activity_trail_permissions",
+	# Grain quality split: switch + warehouse on TS Settings, mark on Purchase Receipt Item
+	"trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn.seed_fields",
 	# v2.46.0 — RGP Phase A1: ts_rgp_enabled kill switch + "RGP Service" purpose route (flag-gated routing, O-2)
 	"trustbit_ethanol.ts_gate_entry.setup_rgp.setup_rgp",
+	# v2.50.0 — NRGP Phase N1: ts_nrgp_enabled kill switch + Stores workspace shortcut
+	"trustbit_ethanol.ts_gate_entry.setup_nrgp.setup_nrgp",
+	# v2.51.0 — Gate Flow Explorer: page-role seeder (SM/Admin/IT Head/CEO/MD; L290 ORM re-assert)
+	"trustbit_ethanol.ts_gate_entry.setup_gate_flow_explorer.seed_gate_flow_explorer",
 ]
 
 # Scheduled Tasks
@@ -602,6 +625,14 @@ scheduler_events = {
 	# block above is snapshot-frozen and must not be restructured.
 	"daily": [
 		"trustbit_ethanol.ts_gate_entry.ts_push_notify.prune_dead_subscriptions",
+	],
+	# v2.50.0 — keep CEO/MD session rows above the global 6h DB-resume/reaper
+	# threshold, bounded by each session's own real activity (exec session
+	# extension; inert without site_config ts_exec_session_days). New top-level
+	# bucket on purpose: the `cron` block above is snapshot-frozen and must not
+	# be restructured.
+	"hourly": [
+		"trustbit_ethanol.ts_gate_entry.ts_session_extend.touch_exec_sessions",
 	],
 }
 

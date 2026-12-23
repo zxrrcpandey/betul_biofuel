@@ -160,12 +160,10 @@ class TSGateEntry(Document):
 			frappe.throw("All Purchase Orders must be from the same supplier. Found multiple suppliers.")
 
 	def _validate_stock_out(self):
-		"""Validate Stock OUT gate entry."""
-		if not self.sales_invoice:
-			frappe.throw("Sales Invoice is required for Stock OUT entries")
-		si = frappe.get_doc("Sales Invoice", self.sales_invoice)
-		if si.docstatus != 1:
-			frappe.throw(f"Sales Invoice {self.sales_invoice} is not submitted")
+		"""Stock OUT (sales) entry: no Sales Invoice at G2 entry — G2 links it at
+		exit (TS Token.mark_exit), after the loaded weight. A value sent here is dropped."""
+		self.sales_invoice = None
+		self.customer_name = None
 
 	def set_route(self):
 		if self.stock_direction == "Stock OUT":
@@ -442,24 +440,6 @@ class TSGateEntry(Document):
 			self.supplier_name = po.supplier_name
 		if not self.purchase_order:
 			self.purchase_order = po_name
-
-	@frappe.whitelist()
-	def fetch_si_items(self):
-		"""Fetch items from Sales Invoice for Stock OUT."""
-		if not self.sales_invoice:
-			frappe.throw("Please select a Sales Invoice first")
-
-		si = frappe.get_doc("Sales Invoice", self.sales_invoice)
-		self.po_items = []
-		for item in si.items:
-			self.append("po_items", {
-				"item_code": item.item_code,
-				"item_name": item.item_name,
-				"ordered_qty": item.qty,
-				"uom": item.uom
-			})
-
-		self.customer_name = si.customer_name
 
 	def _create_material_inspection(self):
 		"""Auto-create material inspection. v2.67.0: the item groups decide, not material_flow."""

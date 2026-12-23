@@ -20,8 +20,22 @@ from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import PurchaseI
 
 
 class TSPurchaseInvoice(PurchaseInvoice):
+	def onload(self):
+		super().onload()
+		if not self.is_return and self.docstatus < 2:
+			from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import deduction_note
+			self.set_onload("ts_debit_note", deduction_note(sorted(
+				{i.purchase_receipt for i in self.get("items") if i.purchase_receipt})))
+
 	def validate(self):
 		self._snapshot_receipt_context_from_pr()
+		from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import (
+			keep_order_closed,
+			refuse_invoice_without_grn,
+		)
+		refuse_invoice_without_grn(self)
+		keep_order_closed(self)
+		self._row_cost_centres_from_order()
 		super().validate()
 
 	def validate_purchase_receipt_if_update_stock(self):
@@ -35,6 +49,36 @@ class TSPurchaseInvoice(PurchaseInvoice):
 					frappe.throw(
 						_("Stock cannot be updated against Purchase Receipt {0}").format(item.purchase_receipt)
 					)
+
+	def on_submit(self):
+		from trustbit_ethanol.ts_gate_entry import ts_grain_quality_grn as grain_quality
+		grain_quality.check_invoice(self)
+		super().on_submit()
+		grain_quality.make_draft_debit_note(self)
+		grain_quality.make_draft_deduction_entry(self)
+
+	def on_cancel(self):
+		from trustbit_ethanol.ts_gate_entry import ts_grain_quality_grn as grain_quality
+		grain_quality.refuse_cancel_with_entry(self)
+		grain_quality.remove_draft_deduction_entry(self)  # before ERPNext clears the link to this invoice
+		super().on_cancel()
+		grain_quality.remove_draft_debit_note(self)
+
+	def _row_cost_centres_from_order(self):
+		"""Rows left on the company's default cost centre take the one of their Purchase Order.
+
+		Old GRNs carry the default on their rows and the invoice copies it. A return keeps what
+		its original invoice has, so both stay on the same cost centre."""
+		if self.is_return:
+			return
+		default = frappe.get_cached_value("Company", self.company, "cost_center")
+		rows = [i for i in self.get("items") if i.purchase_order and i.cost_center in (None, "", default)]
+		if not rows:
+			return
+		centres = dict(frappe.get_all("Purchase Order", as_list=True, fields=["name", "cost_center"],
+			filters={"name": ["in", list({i.purchase_order for i in rows})]}))
+		for row in rows:
+			row.cost_center = centres.get(row.purchase_order) or row.cost_center
 
 	def _snapshot_receipt_context_from_pr(self):
 		"""Populate ts_token / ts_rst_number / ts_quality_inspection /

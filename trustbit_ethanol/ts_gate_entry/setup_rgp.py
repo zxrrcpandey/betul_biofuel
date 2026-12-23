@@ -96,13 +96,20 @@ RGP_REPORT_ROLES = (
 
 
 def _apply_rgp_report_roles():
+	_apply_report_roles(RGP_REPORT_NAME, RGP_REPORT_ROLES)
+
+
+def _apply_report_roles(report_name, report_roles):
+	"""Generalized v2.50.0 (NRGP N1) from the RGP-only original — same body,
+	names parameterized; RGP's call passes its existing constants so behaviour
+	is byte-identical. setup_nrgp.py imports this (L-1 single source)."""
 	try:
-		if not frappe.db.exists("Report", RGP_REPORT_NAME):
+		if not frappe.db.exists("Report", report_name):
 			return
-		report = frappe.get_doc("Report", RGP_REPORT_NAME)
+		report = frappe.get_doc("Report", report_name)
 		existing = {r.role for r in (report.roles or [])}
 		changed = False
-		for role in RGP_REPORT_ROLES:
+		for role in report_roles:
 			if role in existing or not frappe.db.exists("Role", role):
 				continue
 			report.append("roles", {"role": role})
@@ -121,8 +128,15 @@ def _add_stores_workspace_shortcut():
 
 
 def _add_rgp_workspace_shortcut(ws_title):
-	"""Idempotent RGP shortcut on one workspace (L173: migrate does not sync
-	shortcuts). Security L-2 (28 Aug): the child ROW alone does not render in
+	_add_workspace_shortcut(ws_title, "Returnable Gate Pass",
+		"TS Returnable Gate Pass", color="Orange", id_prefix="rgp")
+
+
+def _add_workspace_shortcut(ws_title, label, link_to, color, id_prefix):
+	"""Idempotent doctype shortcut on one workspace (L173: migrate does not
+	sync shortcuts). Generalized v2.50.0 (NRGP N1) — RGP's wrapper passes its
+	original constants so behaviour is byte-identical; setup_nrgp.py imports
+	this. Security L-2 (28 Aug): the child ROW alone does not render in
 	v15 — the workspace draws from its `content` JSON, so a matching
 	`shortcut` block must exist too (a row without one is a silent no-op).
 	ignore_links guards against dangling rows (prod BBPL Ethanol precedent).
@@ -135,12 +149,12 @@ def _add_rgp_workspace_shortcut(ws_title):
 			return
 		ws = frappe.get_doc("Workspace", ws_name)
 		changed = False
-		if not any((s.label or "") == "Returnable Gate Pass" for s in (ws.shortcuts or [])):
+		if not any((s.label or "") == label for s in (ws.shortcuts or [])):
 			ws.append("shortcuts", {
 				"type": "DocType",
-				"label": "Returnable Gate Pass",
-				"link_to": "TS Returnable Gate Pass",
-				"color": "Orange",
+				"label": label,
+				"link_to": link_to,
+				"color": color,
 			})
 			changed = True
 		try:
@@ -155,13 +169,13 @@ def _add_rgp_workspace_shortcut(ws_title):
 			blocks = None
 		if blocks is not None and not any(
 			b.get("type") == "shortcut"
-			and (b.get("data") or {}).get("shortcut_name") == "Returnable Gate Pass"
+			and (b.get("data") or {}).get("shortcut_name") == label
 			for b in blocks
 		):
 			blocks.append({
-				"id": f"rgp-shortcut-{frappe.scrub(ws_title)}",
+				"id": f"{id_prefix}-shortcut-{frappe.scrub(ws_title)}",
 				"type": "shortcut",
-				"data": {"shortcut_name": "Returnable Gate Pass", "col": 3},
+				"data": {"shortcut_name": label, "col": 3},
 			})
 			ws.content = _json.dumps(blocks)
 			changed = True

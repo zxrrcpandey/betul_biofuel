@@ -290,6 +290,12 @@ const actions = computed(() => {
         confirmTitle: `Resubmit this ${short}?`,
         confirmSub: "The approval chain restarts from step 1.",
         confirmCta: "Resubmit for Approval",
+        // 20 Nov 2026 — stock item on a Work Order PO: must tick (server enforces)
+        ...((c.wo_stock_rows || []).length ? {
+          ackTitle: ["⚠ Yeh SERVICE PO hai — stock item galat hai!", "⚠ This is a SERVICE PO — a stock item is wrong here!"],
+          ackLines: c.wo_stock_rows.map((r) => `Row ${r.idx}: ${r.item_code} — ${r.item_name}`),
+          ackLabel: "Main samajhta hoon yeh stock item hai / I understand this is a stock item",
+        } : {}),
       })
     if (avpAvailable.value)
       out.push({
@@ -385,12 +391,12 @@ function open(action) {
   sheetAction.value = action
 }
 
-async function confirmAction({ reason, comment }) {
+async function confirmAction({ reason, comment, ack }) {
   if (!sheetAction.value) return
   working.value = true
   sheetError.value = ""
   try {
-    const r = await runAction(sheetAction.value.key, { reason, comment })
+    const r = await runAction(sheetAction.value.key, { reason, comment, ack })
     if (r.busy) return
     sheetAction.value = null
     if (r.already) showFlash("Already actioned — this document had moved on.", "warn")

@@ -191,22 +191,12 @@ frappe.ui.form.on("TS Token", {
 					}
 				}
 
-				// v2.80.0: only gate staff (same roles the server allows).
+				// v2.86.0: G2 links the Sales Invoice at exit (IT Head / System
+				// Manager as break-glass) — same roles the server allows.
 				if (show_mark_exit && !frappe.user.has_role("Weighbridge Operator")
-					&& frappe.user.has_role(["G1 Security", "G2 Gate Operator", "IT Head", "System Manager"])) {
-					frm.add_custom_button(__("Mark Exit"), function () {
-						frappe.confirm(
-							__("Are you sure you want to mark this vehicle as exited?"),
-							function () {
-								frm.call("mark_exit").then(() => {
-									frm.reload_doc();
-									frappe.show_alert({
-										message: __("Vehicle marked as exited"),
-										indicator: "green"
-									});
-								});
-							}
-						);
+					&& frappe.user.has_role(["G2 Gate Operator", "IT Head", "System Manager"])) {
+					frm.add_custom_button(__("Link Sales Invoice & Exit"), function () {
+						ts_sales_out_exit_dialog(frm);
 					}, __("Actions"));
 				}
 
@@ -543,4 +533,43 @@ function _fmt_pd_date(s) {
 	if (isNaN(d.getTime())) return s;
 	const formatted = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 	return time_part ? `${formatted} ${time_part}` : formatted;
+}
+
+// v2.86.0 — Sales truck exit: G2 picks the Sales Invoice; the server checks it
+// against the weighbridge and answers exited / wait / confirm.
+function ts_sales_out_exit_dialog(frm) {
+	const d = new frappe.ui.Dialog({
+		title: __("Link Sales Invoice & Exit"),
+		fields: [{
+			fieldname: "sales_invoice", fieldtype: "Link", options: "Sales Invoice",
+			label: __("Sales Invoice"), reqd: 1, ignore_link_validation: 1,
+			get_query: () => ({
+				query: "trustbit_ethanol.ts_gate_entry.doctype.ts_token.ts_token.sales_out_invoice_search"
+			})
+		}],
+		primary_action_label: __("Check & Exit"),
+		primary_action(values) {
+			d.hide();
+			ts_sales_out_exit_call(frm, values.sales_invoice, 0);
+		}
+	});
+	d.show();
+}
+
+function ts_sales_out_exit_call(frm, sales_invoice, confirm_mismatch) {
+	frm.call("mark_exit", { sales_invoice, confirm_mismatch }).then((r) => {
+		const res = r.message || {};
+		if (res.status === "confirm") {
+			frappe.confirm(frappe.utils.escape_html(res.message),
+				() => ts_sales_out_exit_call(frm, sales_invoice, 1));
+		} else if (res.status === "wait") {
+			frappe.msgprint({ title: __("Truck waits at G2"), indicator: "red",
+				message: frappe.utils.escape_html(res.message) });
+			frm.reload_doc();
+		} else {
+			frm.reload_doc();
+			frappe.show_alert({ message: res.message || __("Vehicle marked as exited"),
+				indicator: "green" });
+		}
+	});
 }

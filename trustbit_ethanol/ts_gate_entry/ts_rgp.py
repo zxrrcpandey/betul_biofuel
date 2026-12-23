@@ -99,14 +99,14 @@ def _locked_doc(name):
 	return doc
 
 
-def _bell(recipients, subject, doc):
+def _bell(recipients, subject, doc, doctype=RGP_DOCTYPE):
 	for user in set(u for u in recipients if u):
 		try:
 			frappe.get_doc({
 				"doctype": "Notification Log",
 				"for_user": user,
 				"type": "Alert",
-				"document_type": RGP_DOCTYPE,
+				"document_type": doctype,
 				"document_name": doc.name,
 				"subject": subject,
 			}).insert(ignore_permissions=True)
@@ -296,8 +296,12 @@ def _check_stock_before_issue(doc):
 	)
 	if not rgp_out_warehouse():
 		return
+	rows = _stock_rows(doc)
+	if rows and not rgp_out_warehouse(company=doc.company):
+		frappe.throw(_("Company {0} has no repair warehouse named like {1}. Ask IT Head "
+			"to create it before issuing this pass.").format(doc.company, rgp_out_warehouse()))
 	need = {}
-	for line, qty in _stock_rows(doc):
+	for line, qty in rows:
 		key = (line.item_code, line.warehouse)
 		need[key] = need.get(key, 0) + to_stock_qty(line.item_code, line.uom, qty)
 	for (item_code, warehouse), qty in need.items():
@@ -612,9 +616,9 @@ def approve_close_short(rgp):
 	doc.db_set("status", "Closed Short", update_modified=True)
 	from trustbit_ethanol.ts_gate_entry.ts_rgp_stock import rgp_out_warehouse
 	stranded = ""
-	if rgp_out_warehouse() and doc.g1_out_by:
+	if rgp_out_warehouse(company=doc.company) and doc.g1_out_by:
 		stranded = _(" Any stock-item balance remains in {0} — write it off "
-			"via a deliberate Stock Entry.").format(rgp_out_warehouse())
+			"via a deliberate Stock Entry.").format(rgp_out_warehouse(company=doc.company))
 	_rgp_log(doc, "Closed Short", from_state, "Closed Short",
 		comment=_("Balance {0} written off by CEO approval.{1}")
 			.format(doc.total_balance, stranded))

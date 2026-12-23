@@ -728,6 +728,112 @@ def validate_revise_flow_configuration():
     return issues
 
 
+# ───────────────────────────── Validator 8 ─────────────────────────────
+def validate_cc_creator_permission_gap():
+    """MR Creators whose Cost Center User Permission is missing.
+
+    TS CC Approval Config MINTS these permissions (_sync_user_permissions, fired
+    on_update). When a Creator row exists but the matching User Permission does
+    not, the user is silently whitelisted onto OTHER people's cost centers and
+    loses his own — Frappe User Permissions are an EXCLUSIVE whitelist: zero
+    rows = unrestricted, one row = everything else denied.
+
+    Reports only what backfill_creator_user_permissions() deliberately will NOT
+    auto-heal, so this list is a human decision queue, not a duplicate of it:
+      - Creator holds ZERO MR-scoped rows  -> currently unrestricted and working;
+        minting a partial set would REVOKE his other cost centers. All-or-none,
+        and only a human should choose.
+      - Creator is disabled                -> minting for a disabled account
+        contradicts the sync's own rule.
+    Anything else in the gap is healed automatically on the next migrate.
+    """
+    from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
+    from trustbit_ethanol.ts_gate_entry.doctype.ts_cc_approval_config.ts_cc_approval_config import (
+        UNRESTRICTED_ROLES,
+    )
+
+    cached = _cache_get("cc_creator_perm_gap")
+    if cached is not None:
+        return cached
+
+    suppressed = _suppressed_ids()
+    issues = []
+
+    rows = frappe.db.sql(
+        """SELECT ccc.cost_center AS cc, ccu.user AS user, u.enabled AS enabled
+           FROM `tabTS CC Approval User` ccu
+           INNER JOIN `tabTS CC Approval Config` ccc ON ccc.name = ccu.parent
+           INNER JOIN `tabUser` u ON u.name = ccu.user
+           WHERE ccu.parenttype = 'TS CC Approval Config'
+             AND ccu.can_create_mr = 1 AND ccc.is_active = 1
+           ORDER BY ccu.user, ccc.cost_center LIMIT %(limit)s""",
+        {"limit": PER_VALIDATOR_LIMIT},
+        as_dict=True,
+    )
+
+    allowed_cache = {}
+    for r in rows:
+        if set(frappe.get_roles(r.user)) & UNRESTRICTED_ROLES:
+            continue  # never restricted — no row is expected for these users
+        if r.user not in allowed_cache:
+            # get_user_permissions has ALREADY expanded Cost Center nested-set
+            # descendants — never hand-roll that in SQL. applicable_for matters:
+            # permissions.py passes the PARENT doctype even when checking a child
+            # row, so 'Material Request' is the slice that gates; the app's
+            # 'Material Request Item' rows are inert on this path.
+            cc_perms = get_user_permissions(r.user).get("Cost Center", [])
+            allowed_cache[r.user] = set(
+                get_allowed_docs_for_doctype(cc_perms, "Material Request")
+            )
+        allowed = allowed_cache[r.user]
+        if r.cc in allowed:
+            continue
+
+        if not allowed:
+            reason = (
+                "holds no Material Request Cost Center permissions at all, so is "
+                "currently UNRESTRICTED and working. Granting only some of his "
+                "cost centers would revoke the rest — decide all-or-none"
+            )
+        elif not r.enabled:
+            reason = (
+                "is disabled, so the sync deliberately skips him. Re-enable the "
+                "user first; the next migrate then heals it automatically"
+            )
+        else:
+            reason = (
+                "will be healed automatically on the next migrate by "
+                "backfill_creator_user_permissions()"
+            )
+
+        iid = f"cc_creator_perm_gap:{r.user}:{r.cc}"
+        if iid in suppressed:
+            continue
+        issues.append({
+            "issue_id": iid,
+            "validator": "cc_creator_permission_gap",
+            "severity": "high" if allowed else "medium",
+            "category": "configuration",
+            "doc_type": "TS CC Approval Config",
+            "doc_name": r.cc,
+            "field": None,
+            "current_value": "no_user_permission",
+            "expected_value": f"User Permission (Cost Center = {r.cc}) for {r.user}",
+            "message": (
+                f"{r.user} is an MR Creator on '{r.cc}' but has no matching Cost "
+                f"Center User Permission. Material Request saves and Budget "
+                f"lookups for '{r.cc}' are silently denied. This user {reason}."
+            ),
+            "fix_action_id": None,
+            "fix_params": None,
+            "suppressible": True,
+            "schema_version": SCHEMA_VERSION,
+        })
+
+    _cache_set("cc_creator_perm_gap", issues)
+    return issues
+
+
 # ───────────────────────────── Aggregator ─────────────────────────────
 def _is_kill_switch_on():
     """Master kill-switch — if ts_health_check_enabled=0, validators return empty."""
@@ -740,7 +846,7 @@ def _is_kill_switch_on():
 
 
 def run_all_validators():
-    """Run all 7 validators (4 doc + 3 config) and return aggregated result.
+    """Run all 8 validators (4 doc + 4 config) and return aggregated result.
 
     Sprint 1 had `run_doc_validators` which is now an alias for backward
     compat with the smoke tests. Sprint 2 adds `run_all_validators` as the
@@ -772,6 +878,7 @@ def run_all_validators():
         (validate_orphan_cost_centers, "orphan_cost_centers"),
         (validate_suspicious_routes, "suspicious_routes"),
         (validate_revise_flow_configuration, "revise_flow_configuration"),
+        (validate_cc_creator_permission_gap, "cc_creator_permission_gap"),
     ):
         try:
             all_issues.extend(fn())

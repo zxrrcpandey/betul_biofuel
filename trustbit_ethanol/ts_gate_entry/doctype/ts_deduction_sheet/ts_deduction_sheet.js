@@ -18,6 +18,10 @@ frappe.ui.form.on("TS Deduction Sheet", {
 			frm.set_intro(`DS Number: ${ds}${qi_part}`, "blue");
 		}
 
+		// What the Debit Note already takes, and what is left by hand (built and escaped on the server).
+		const note = frm.doc.__onload && frm.doc.__onload.ts_debit_note;
+		if (note) frm.set_intro(note, "orange");
+
 		// v2.9.11 — Connections panel render handled by shared
 		// /assets/trustbit_ethanol/js/ts_connections.js (auto-installs).
 
@@ -305,6 +309,17 @@ frappe.ui.form.on("TS Deduction Sheet", {
 
 	weight_deduction(frm) {
 		calculate_weight_values(frm);
+	}
+});
+
+frappe.ui.form.on("TS Deduction Line", {
+	// The server sets the quality amount again on every save; put it back at once, so nobody is surprised.
+	actual_amount(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (!(frm.doc.__onload && frm.doc.__onload.ts_debit_note) || row.deduction_type !== "Quality Deduction") return;
+		if (flt(row.actual_amount) === flt(row.calculated_amount)) return;
+		frappe.model.set_value(cdt, cdn, "actual_amount", row.calculated_amount);
+		frappe.show_alert({ message: __("The quality amount comes from the GRN and its Debit Note. It cannot be changed here."), indicator: "orange" }, 7);
 	}
 });
 

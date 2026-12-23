@@ -455,3 +455,85 @@ def cleanup_unrestricted_user_permissions():
 
 	if removed:
 		frappe.db.commit()
+
+
+def backfill_creator_user_permissions():
+	"""Re-mint CC User Permissions that _sync_user_permissions never created.
+
+	GRANT-direction twin of cleanup_unrestricted_user_permissions() above.
+	That one only REVOKES; nothing ever re-granted, so a gap stayed open forever.
+
+	HOW THE GAP OPENS: _sync_user_permissions() is edge-triggered on the CONFIG
+	document, but two of its skip conditions are properties of the USER
+	(User.enabled, UNRESTRICTED_ROLES). Save a config while a Creator happens to
+	hold e.g. 'Purchase User' and no rows are minted; strip that role a minute
+	later and nothing re-runs the sync. The Creator keeps working anyway --
+	Frappe User Permissions are an EXCLUSIVE whitelist, so ZERO rows means
+	unrestricted -- right up until some OTHER config save mints his first rows
+	and silently revokes every cost center those rows do not name. Prod, Aug
+	2026: a 97-second Purchase User window did exactly this (Lesson 145 is why
+	that role is exempt at all).
+
+	Only tops up users ALREADY whitelisted on Material Request. Minting a first
+	MR row for an unrestricted user would flip him into whitelist mode and CREATE
+	the bug this heals, so that case is deliberately left to the
+	'cc_creator_permission_gap' health-check validator for a human to decide.
+
+	Keyed on applicable_for='Material Request' specifically: permissions are
+	evaluated per (link doctype, applicable_for) pair, so "holds any Cost Center
+	row" is the wrong invariant -- a user restricted only on Budget is still
+	unrestricted on MR. _create_user_permission() then mints all four
+	ISOLATED_DOCTYPES, same as an ordinary config save; that is not new
+	divergence. Gated on the raw table, not the marker Comment -- 74 of 180 prod
+	rows carry no marker and _get_auto_permissions() cannot see them.
+
+	Idempotent: _create_user_permission() exists-guards per doctype, so a
+	steady-state migrate writes nothing. Fail-soft (a throw here would abort
+	bench migrate); worst case the gap persists and the validator reports it.
+	Do NOT copy that fail-soft rule to the revoke twin.
+	"""
+	minted = 0
+	try:
+		rows = frappe.db.sql("""
+			SELECT DISTINCT ccc.name AS config, ccu.user AS user
+			FROM `tabTS CC Approval User` ccu
+			INNER JOIN `tabTS CC Approval Config` ccc ON ccc.name = ccu.parent
+			INNER JOIN `tabUser` u ON u.name = ccu.user
+			WHERE ccu.parenttype = 'TS CC Approval Config'
+				AND ccu.can_create_mr = 1
+				AND ccc.is_active = 1
+				AND u.enabled = 1
+				AND NOT EXISTS (
+					SELECT 1 FROM `tabUser Permission` up
+					WHERE up.user = ccu.user
+						AND up.allow = 'Cost Center'
+						AND up.for_value = ccc.cost_center
+						AND up.applicable_for = 'Material Request'
+				)
+				AND EXISTS (
+					SELECT 1 FROM `tabUser Permission` up2
+					WHERE up2.user = ccu.user
+						AND up2.allow = 'Cost Center'
+						AND up2.applicable_for = 'Material Request'
+				)
+		""", as_dict=True)
+
+		for r in rows:
+			# Same exemption the sync uses -- shared constant, never a local copy,
+			# or this function and the revoke twin oscillate on every migrate.
+			if set(frappe.get_roles(r.user)) & UNRESTRICTED_ROLES:
+				continue
+			cfg = frappe.get_doc("TS CC Approval Config", r.config)
+			cfg._create_user_permission(r.user)
+			minted += 1
+
+		if minted:
+			# Required, not merely safe: UserPermission.on_update publishes
+			# update_user_permissions with after_commit=True, so without this the
+			# realtime event never fires and users keep a stale permission set.
+			frappe.db.commit()
+	except Exception:
+		frappe.log_error(
+			title="backfill_creator_user_permissions failed",
+			message=frappe.get_traceback()[:2000],
+		)

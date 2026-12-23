@@ -153,6 +153,10 @@ def _is_full_override_enabled():
 
 class TSDeductionSheet(Document):
 	# ── lifecycle ──────────────────────────────────────────────────────
+	def onload(self):
+		from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import deduction_note
+		self.set_onload("ts_debit_note", deduction_note([self.grn_reference]))
+
 	def before_insert(self):
 		self._auto_fetch_references()
 		self._copy_qi_system_deduction()
@@ -572,6 +576,16 @@ class TSDeductionSheet(Document):
 				if not self.supplier_name:
 					self.supplier_name = qi_data.party_name
 
+		# A grain inspection often names no item: take it from the truck's GRN, else the PO rate is
+		# never found and Dhalta stays 0.
+		if self.token_number and not self.item_code:
+			receipt = self.grn_reference or frappe.db.get_value("Purchase Receipt",
+				{"ts_token": self.token_number, "docstatus": ["!=", 2], "is_return": 0}, "name")
+			found = {(r.item_code, r.item_name) for r in frappe.get_all("Purchase Receipt Item",
+				filters={"parent": receipt}, fields=["item_code", "item_name"])} if receipt else set()
+			if len(found) == 1:
+				self.item_code, self.item_name = found.pop()
+
 		# bag_count from QI
 		if self.quality_inspection and not self.bag_count:
 			self.bag_count = frappe.db.get_value(
@@ -648,7 +662,9 @@ class TSDeductionSheet(Document):
 				"actual_amount": 0,
 				"is_overridden": 0,
 			})
+		self._append_order_lines()
 
+	def _append_order_lines(self):
 		# Rows 2 + 3: Dhalta + Unloading — require PO with override rows.
 		# Skip silently if PO missing or no override rows.
 		if not self.purchase_order:
@@ -715,6 +731,7 @@ class TSDeductionSheet(Document):
 		Default behaviour: line.rate is locked to source (Suggestion / PO Override).
 		If ts_ds_full_override_enabled=1, rate is left as user-edited.
 		"""
+		fixed_quality = self._one_quality_row()
 		full_override = _is_full_override_enabled()
 		rate_per_kg = flt(self.rate_per_quintal) / 100.0 if flt(self.rate_per_quintal) else 0
 
@@ -844,10 +861,37 @@ class TSDeductionSheet(Document):
 					amt = flt(row.calculated_amount or row.actual_amount)
 					row.formula_summary = f"({rt}) — manual entry: ₹{amt:.2f}"
 
+			if dtype == "Quality Deduction" and fixed_quality is not None:
+				# Same amount as the Non Accepted row of the GRN, so the sheet and the Debit Note agree.
+				row.rate, row.is_overridden, amt = flt(self.actual_deduction_pct), 0, fixed_quality
+				row.formula_summary = f"Non Accepted row of {self.grn_reference} = ₹{amt:.2f} (by Debit Note)"
+
 			row.calculated_amount = round(amt, 2)
 			# actual_amount: respect user's manual override when is_overridden=1; else mirror calculated
 			if not row.is_overridden:
 				row.actual_amount = round(amt, 2)
+
+	def _one_quality_row(self):
+		"""Truck received in two rows: the sheet has exactly one quality row, with the GRN's amount.
+		Returns that amount, else None (the sheet's own rules apply)."""
+		from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import fixed_quality_amount
+		amount = fixed_quality_amount(self.grn_reference)
+		if amount is None:
+			return None
+		rows = [r for r in self.deductions if (r.deduction_type or "").strip().lower() in ("quality deduction", "quality")]
+		if rows:
+			rows[0].deduction_type = "Quality Deduction"
+		if not rows:
+			self.append("deductions", {"deduction_type": "Quality Deduction", "rate_type": "Percentage", "unit": "%",
+				"description": "Auto-fetched from Deduction Suggestion (Grain Manager)"})
+		elif len(rows) > 1:
+			self.set("deductions", [r for r in self.deductions if r not in rows[1:]])
+			for idx, row in enumerate(self.deductions, 1):
+				row.idx = idx
+		if all(r.deduction_type == "Quality Deduction" for r in self.deductions):
+			# The sheet was drafted before the order was linked: its brokerage, unloading and dhalta come now.
+			self._append_order_lines()
+		return amount
 
 	# ── PI propagation (on submit) ────────────────────────────────────
 	def _propagate_to_pi(self):
@@ -907,6 +951,9 @@ class TSDeductionSheet(Document):
 	@frappe.whitelist(methods=["POST"])
 	def calculate_deductions(self):
 		"""Legacy calculate (preserved for backward compat with old DS workflow)."""
+		from trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn import fixed_quality_amount
+		if fixed_quality_amount(self.grn_reference) is not None:
+			frappe.throw(_("The deductions of this truck come from its GRN. Use 'Refresh from Sources'."))
 		if not flt(self.invoice_qty):
 			frappe.throw("Please enter Invoice Qty before calculating legacy deductions")
 		if not flt(self.item_rate):

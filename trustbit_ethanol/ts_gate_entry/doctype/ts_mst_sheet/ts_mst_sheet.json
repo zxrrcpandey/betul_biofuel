@@ -1,0 +1,200 @@
+{
+ "actions": [],
+ "allow_import": 0,
+ "allow_rename": 0,
+ "creation": "2026-11-05 16:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "month",
+  "column_break_1",
+  "litres",
+  "version",
+  "column_break_2",
+  "from_date",
+  "to_date",
+  "forms_section",
+  "status_board",
+  "budgets_section",
+  "budgets",
+  "fetch_section",
+  "last_fetch_at",
+  "last_fetch_by",
+  "column_break_3",
+  "grain_amount",
+  "grain_lines",
+  "last_fetch_note",
+  "sheet_lines_section",
+  "sheet_lines"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "set_only_once": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "month",
+   "fieldtype": "Date",
+   "label": "Month",
+   "reqd": 1,
+   "set_only_once": 1,
+   "in_list_view": 1,
+   "description": "Pick any day of the month; it is saved as the 1st."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "litres",
+   "fieldtype": "Float",
+   "label": "Production (litres)",
+   "precision": "2",
+   "non_negative": 1,
+   "in_list_view": 1
+  },
+  {
+   "default": "Department forms",
+   "fieldname": "version",
+   "fieldtype": "Select",
+   "label": "Filled as",
+   "options": "Department forms\nSingle form",
+   "in_list_view": 1,
+   "description": "Can be changed freely until forms are created."
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:!doc.__islocal",
+   "fieldname": "forms_section",
+   "fieldtype": "Section Break",
+   "label": "Forms"
+  },
+  {
+   "fieldname": "status_board",
+   "fieldtype": "HTML",
+   "label": "Status board"
+  },
+  {
+   "fieldname": "budgets_section",
+   "fieldtype": "Section Break",
+   "label": "Budgets"
+  },
+  {
+   "fieldname": "budgets",
+   "fieldtype": "Table",
+   "label": "Budgets",
+   "options": "TS MST Sheet Head",
+   "description": "Filled from the cost heads when the sheet is saved. Only the month's budget can be changed."
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:!doc.__islocal",
+   "fieldname": "fetch_section",
+   "fieldtype": "Section Break",
+   "label": "Last fetch from ERP"
+  },
+  {
+   "fieldname": "last_fetch_at",
+   "fieldtype": "Datetime",
+   "label": "Fetched At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "last_fetch_by",
+   "fieldtype": "Link",
+   "label": "Fetched By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "grain_amount",
+   "fieldtype": "Currency",
+   "label": "Grain left out (₹)",
+   "precision": "2",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "grain_lines",
+   "fieldtype": "Int",
+   "label": "Grain lines left out",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "last_fetch_note",
+   "fieldtype": "Small Text",
+   "label": "Fetch Note",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:!doc.__islocal",
+   "fieldname": "sheet_lines_section",
+   "fieldtype": "Section Break",
+   "label": "Lines with no department"
+  },
+  {
+   "fieldname": "sheet_lines",
+   "fieldtype": "Table",
+   "label": "Unmapped and excluded lines",
+   "options": "TS MST Line",
+   "no_copy": 1,
+   "description": "ERP lines whose cost center or item feeds no head, and lines of an excluded head. Pick a head to move a line into its department's form."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [
+  {
+   "link_doctype": "TS MST Form",
+   "link_fieldname": "sheet"
+  }
+ ],
+ "modified": "2026-11-05 16:00:00",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS MST Sheet",
+ "naming_rule": "By script",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "read": 1, "write": 1, "report": 1, "export": 1, "print": 1, "role": "System Manager"},
+  {"create": 1, "delete": 1, "read": 1, "write": 1, "report": 1, "export": 1, "print": 1, "role": "Accounts Manager"},
+  {"create": 1, "read": 1, "write": 1, "report": 1, "export": 1, "print": 1, "role": "Accounts User"},
+  {"select": 1, "role": "TS MST User"},
+  {"read": 1, "report": 1, "export": 1, "print": 1, "role": "CEO"},
+  {"read": 1, "report": 1, "export": 1, "print": 1, "role": "MD"}
+ ],
+ "sort_field": "month",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

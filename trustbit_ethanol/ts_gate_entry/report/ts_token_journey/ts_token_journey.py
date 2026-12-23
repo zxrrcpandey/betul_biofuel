@@ -69,6 +69,8 @@ def filters_text(f):
 		_("Hide closed threads: {0}").format(_("Yes") if f.hide_closed else _("No"))]
 	if f.token:
 		parts.append(_("Token: {0}").format(f.token))
+	if f.get("left_out"):
+		parts.append(_("Oldest {0} open tokens left out (file limit {1})").format(f.left_out, TOKEN_CAP))
 	return " | ".join(parts)
 
 
@@ -121,8 +123,9 @@ def _live(grns):
 	return [g for g in grns if g.docstatus == 1 and not g.is_return]
 
 
-def select_tokens(f, limit=None):
-	"""Token names in scope: the date range, plus older ones still open when asked."""
+def select_tokens(f, limit=None, trim=False):
+	"""Token names in scope: the date range, plus older ones still open when asked.
+	trim (weekly file): over the limit, keep the newest older open tokens and set f.left_out."""
 	cands = _candidate_tokens(f)
 	older = [c for c in cands if not f.token and getdate(c.entry_date) < f.from_date]
 	keep = [c.name for c in cands if f.token or getdate(c.entry_date) >= f.from_date]
@@ -131,7 +134,13 @@ def select_tokens(f, limit=None):
 		for g in ru.visible_docs("Purchase Receipt", "p", [c.name for c in older], _grn_cols(),
 				docstatus=(1,), key="ts_token"):
 			grns.setdefault(g.ts_token, []).append(g)
-		keep += [c.name for c in older if token_open(c.status, _live(grns.get(c.name, [])))]
+		older = [c for c in older if token_open(c.status, _live(grns.get(c.name, [])))]
+		room = (limit or 0) - len(keep)
+		if trim and limit and room >= 0 and len(older) > room:
+			older.sort(key=lambda c: (getdate(c.entry_date), c.name), reverse=True)
+			f.left_out = len(older) - room
+			older = older[:room]
+		keep += [c.name for c in older]
 	if limit and len(keep) > limit:
 		frappe.throw(_("{0} tokens match (limit {1}). Please narrow the dates or untick older open tokens.")
 			.format(len(keep), limit))

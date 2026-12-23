@@ -184,6 +184,7 @@ function _load_approval_context(frm) {
 			// v2.28 Executive Hold — banner + hide ERPNext's own (ungated) Hold/Resume
 			_render_po_hold_banner(frm, ctx);
 			_hide_native_hold_buttons(frm);
+			_render_wo_stock_banner(frm, ctx);  // 19 Nov 2026
 		},
 		error() {
 			// Silently fail — approval UI just won't show
@@ -396,13 +397,13 @@ function _render_buttons(frm, ctx) {
 					const full = r.message?.route ? `<div style="margin-top:8px">${__("Route")}: ${_route_line(r.message.route, r.message.note)}</div>` : "";
 					frappe.confirm(
 						__("Submit this PO for approval? It will be sent to <b>{0}</b>.", [frappe.utils.escape_html(target)]) + full,
-						() => _call_action(frm, "submit_for_approval", { doctype: "Purchase Order", docname: frm.doc.name })
+						() => _with_wo_stock_ack(ctx, (ack) => _call_action(frm, "submit_for_approval", { doctype: "Purchase Order", docname: frm.doc.name, ...ack }))
 					);
 				},
 				error() {
 					frappe.confirm(
 						__("Submit this PO for approval?"),
-						() => _call_action(frm, "submit_for_approval", { doctype: "Purchase Order", docname: frm.doc.name })
+						() => _with_wo_stock_ack(ctx, (ack) => _call_action(frm, "submit_for_approval", { doctype: "Purchase Order", docname: frm.doc.name, ...ack }))
 					);
 				}
 			});
@@ -520,7 +521,7 @@ function _render_buttons(frm, ctx) {
 						frm.save().then(() => {
 							frappe.confirm(
 								__("Resubmit this PO for approval? It will restart from the first step."),
-								() => _call_action(frm, "resubmit_document", { doctype: "Purchase Order", docname: frm.doc.name, mode: "restart" })
+								() => _with_wo_stock_ack(ctx, (ack) => _call_action(frm, "resubmit_document", { doctype: "Purchase Order", docname: frm.doc.name, mode: "restart", ...ack }))
 							);
 						});
 					}
@@ -529,7 +530,7 @@ function _render_buttons(frm, ctx) {
 			}
 			frappe.confirm(
 				__("Resubmit this PO for approval? It will restart from the first step."),
-				() => _call_action(frm, "resubmit_document", { doctype: "Purchase Order", docname: frm.doc.name, mode: "restart" })
+				() => _with_wo_stock_ack(ctx, (ack) => _call_action(frm, "resubmit_document", { doctype: "Purchase Order", docname: frm.doc.name, mode: "restart", ...ack }))
 			);
 		}, null).addClass("btn-primary bbf-approval-btn");
 	}
@@ -586,6 +587,46 @@ function _show_reject_dialog(frm) {
 		}
 	});
 	d.show();
+}
+
+// 19 Nov 2026 — stock item on a Work Order PO: red banner + must-tick before Submit/Resubmit
+function _wo_stock_rows_html(rows) {
+	const esc = frappe.utils.escape_html;
+	return rows.map(r => `Row ${cint(r.idx)}: <b>${esc(r.item_code)}</b> — ${esc(r.item_name)}`).join("<br>");
+}
+
+function _render_wo_stock_banner(frm, ctx) {
+	$(frm.page.wrapper).find('.ts-banner[data-key="wo-stock"]').remove();
+	const rows = ctx.wo_stock_rows || [];
+	if (!rows.length) return;
+	_show_ts_po_banner(frm, "wo-stock",
+		`<div style="font-size:14px;font-weight:700;color:#b91c1c">⚠ Work Order mein STOCK ITEM hai — service item lagayein. / Stock item on a Work Order — use a service item.</div>
+		<div style="margin-top:4px">${_wo_stock_rows_html(rows)}</div>`,
+		"#fee2e2", "#dc2626");
+}
+
+function _with_wo_stock_ack(ctx, proceed) {
+	const rows = (ctx && ctx.wo_stock_rows) || [];
+	if (!rows.length) return proceed({});
+	const d = new frappe.ui.Dialog({
+		title: __("⚠ Stock Item on Work Order"),
+		fields: [
+			{ fieldtype: "HTML", options: `<div style="background:#dc2626;color:#fff;padding:10px 14px;border-radius:6px;font-weight:700">
+				⚠ Yeh SERVICE PO hai — stock item galat hai!<br>⚠ This is a SERVICE PO — a stock item is wrong here!</div>
+				<div style="margin:10px 0">${_wo_stock_rows_html(rows)}</div>` },
+			{ fieldtype: "Check", fieldname: "ack",
+				label: __("Main samajhta hoon yeh stock item hai / I understand this is a stock item"),
+				onchange() { d.get_primary_btn().prop("disabled", !d.get_value("ack")); } },
+		],
+		primary_action_label: __("Submit anyway"),
+		primary_action(v) {
+			if (!v.ack) return;
+			d.hide();
+			proceed({ ack_wo_stock: 1 });
+		},
+	});
+	d.show();
+	d.get_primary_btn().prop("disabled", true);
 }
 
 function _call_action(frm, method, args) {

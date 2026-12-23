@@ -33,6 +33,18 @@
         </div>
       </div>
 
+      <!-- 20 Nov 2026 — must-tick warning (e.g. stock item on a Work Order PO) -->
+      <div v-if="action.ackLabel" class="mb-3">
+        <div class="rounded-lg bg-danger-text p-2.5 text-[14px] font-bold text-white">
+          <div v-for="(t, i) in action.ackTitle" :key="'t' + i">{{ t }}</div>
+        </div>
+        <div v-for="(l, i) in action.ackLines" :key="'l' + i" class="mt-1 text-[14px]">{{ l }}</div>
+        <label class="mt-2 flex items-start gap-2 text-[14px] font-semibold">
+          <input v-model="ack" type="checkbox" class="mt-1 h-5 w-5" />
+          <span>{{ action.ackLabel }}</span>
+        </label>
+      </div>
+
       <div v-if="action.allowComment" class="mb-2">
         <label class="mb-1 block text-[13px] font-semibold text-ink-muted" for="sheet-comment">
           Comment (optional)
@@ -85,7 +97,7 @@ import { computed, ref, watch } from "vue"
 
 const props = defineProps({
   // {key, confirmTitle, confirmSub, confirmCta, needsReason, reasonLabel,
-  //  reasonMin, allowComment, destructive}
+  //  reasonMin, allowComment, destructive, ackTitle[], ackLines[], ackLabel}
   action: { type: Object, default: null },
   working: { type: Boolean, default: false },
   error: { type: String, default: "" },
@@ -95,12 +107,14 @@ const emit = defineEmits(["confirm", "dismiss", "edited"])
 
 const reason = ref("")
 const comment = ref("")
+const ack = ref(false)
 
 watch(
   () => props.action,
   () => {
     reason.value = ""
     comment.value = ""
+    ack.value = false
   }
 )
 
@@ -113,11 +127,11 @@ const reasonOk = computed(() => {
   if (!props.action || !props.action.needsReason) return true
   return reason.value.trim().length >= (props.action.reasonMin || 1)
 })
-const valid = computed(() => reasonOk.value)
+const valid = computed(() => reasonOk.value && (!props.action || !props.action.ackLabel || ack.value))
 
 function confirm() {
   if (!valid.value || props.working) return
-  emit("confirm", { reason: reason.value.trim(), comment: comment.value.trim() })
+  emit("confirm", { reason: reason.value.trim(), comment: comment.value.trim(), ack: ack.value })
 }
 
 function dismiss() {

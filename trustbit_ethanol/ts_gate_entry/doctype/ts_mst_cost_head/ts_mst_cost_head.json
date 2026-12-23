@@ -1,0 +1,163 @@
+{
+ "actions": [],
+ "allow_import": 0,
+ "allow_rename": 0,
+ "autoname": "field:head_name",
+ "creation": "2026-11-05 16:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "head_no",
+  "head_name",
+  "short_name",
+  "column_break_1",
+  "section",
+  "department",
+  "disabled",
+  "budget_section",
+  "budget_basis",
+  "default_budget",
+  "column_break_2",
+  "group_by_item",
+  "skip_in_adjusted_kpi",
+  "skip_in_ex_coal",
+  "maps_section",
+  "maps"
+ ],
+ "fields": [
+  {
+   "fieldname": "head_no",
+   "fieldtype": "Int",
+   "label": "Head No.",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "non_negative": 1,
+   "description": "Order of the head in the report; the tab label starts with it."
+  },
+  {
+   "fieldname": "head_name",
+   "fieldtype": "Data",
+   "label": "Head Name",
+   "reqd": 1,
+   "unique": 1,
+   "bold": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "short_name",
+   "fieldtype": "Data",
+   "label": "Short Name",
+   "description": "Tab label in the report, e.g. Coal, Process."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section",
+   "fieldtype": "Select",
+   "label": "Section",
+   "options": "Ethanol\nNon-Ethanol\nExcluded",
+   "default": "Ethanol",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Excluded = left out of every total (e.g. grain)."
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "TS MST Department",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "mandatory_depends_on": "eval:doc.section!='Excluded'"
+  },
+  {
+   "default": "0",
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled"
+  },
+  {
+   "fieldname": "budget_section",
+   "fieldtype": "Section Break",
+   "label": "Budget and report"
+  },
+  {
+   "fieldname": "budget_basis",
+   "fieldtype": "Select",
+   "label": "Budget Basis",
+   "options": "Per Litre\nFixed Monthly\nNone",
+   "default": "None",
+   "reqd": 1
+  },
+  {
+   "fieldname": "default_budget",
+   "fieldtype": "Float",
+   "label": "Default Budget",
+   "precision": "4",
+   "non_negative": 1,
+   "depends_on": "eval:doc.budget_basis!='None'",
+   "description": "₹ per litre, or ₹ per month. Each month's sheet starts with this value and can change it."
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "group_by_item",
+   "fieldtype": "Check",
+   "label": "One line per item",
+   "description": "ERP lines of the month are added up per item (coal, chemicals, bags, bed material)."
+  },
+  {
+   "default": "0",
+   "fieldname": "skip_in_adjusted_kpi",
+   "fieldtype": "Check",
+   "label": "Leave out of the adjusted ₹/L"
+  },
+  {
+   "default": "0",
+   "fieldname": "skip_in_ex_coal",
+   "fieldtype": "Check",
+   "label": "Leave out of the without-coal row"
+  },
+  {
+   "fieldname": "maps_section",
+   "fieldtype": "Section Break",
+   "label": "What feeds this head",
+   "description": "ERP issue lines come here by cost centre or by item. An item rule wins over a cost-centre rule."
+  },
+  {
+   "fieldname": "maps",
+   "fieldtype": "Table",
+   "label": "Rules",
+   "options": "TS MST Cost Head Map"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-05 16:00:00",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS MST Cost Head",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "read": 1, "write": 1, "report": 1, "role": "System Manager"},
+  {"create": 1, "delete": 1, "read": 1, "write": 1, "report": 1, "role": "Accounts Manager"},
+  {"read": 1, "role": "Accounts User"},
+  {"read": 1, "role": "TS MST User"},
+  {"read": 1, "role": "CEO"},
+  {"read": 1, "role": "MD"}
+ ],
+ "search_fields": "head_no,short_name",
+ "show_title_field_in_link": 0,
+ "sort_field": "head_no",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 1
+}

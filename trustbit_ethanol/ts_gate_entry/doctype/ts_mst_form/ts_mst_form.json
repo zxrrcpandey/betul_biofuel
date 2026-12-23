@@ -1,0 +1,212 @@
+{
+ "actions": [],
+ "allow_import": 0,
+ "allow_rename": 0,
+ "creation": "2026-11-05 16:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sheet",
+  "department",
+  "column_break_1",
+  "company",
+  "month",
+  "column_break_2",
+  "status",
+  "completed_by",
+  "completed_at",
+  "erp_refreshed_at",
+  "counters_section",
+  "line_count",
+  "total_amount",
+  "column_break_3",
+  "changed_count",
+  "typed_count",
+  "column_break_4",
+  "excluded_count",
+  "red_count",
+  "lines_section",
+  "lines",
+  "summary_section",
+  "summary_html"
+ ],
+ "fields": [
+  {
+   "fieldname": "sheet",
+   "fieldtype": "Link",
+   "label": "MST Sheet",
+   "options": "TS MST Sheet",
+   "reqd": 1,
+   "read_only": 1,
+   "set_only_once": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "TS MST Department",
+   "reqd": 1,
+   "read_only": 1,
+   "set_only_once": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "sheet.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "sheet.month",
+   "fieldname": "month",
+   "fieldtype": "Date",
+   "label": "Month",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Not started",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Not started\nIn progress\nComplete\nNot in use",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "completed_by",
+   "fieldtype": "Link",
+   "label": "Completed By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "erp_refreshed_at",
+   "fieldtype": "Datetime",
+   "label": "ERP lines updated at",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "counters_section",
+   "fieldtype": "Section Break",
+   "label": "Lines at a glance"
+  },
+  {
+   "fieldname": "line_count",
+   "fieldtype": "Int",
+   "label": "Lines",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "total_amount",
+   "fieldtype": "Currency",
+   "label": "Total (₹)",
+   "precision": "2",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "changed_count",
+   "fieldtype": "Int",
+   "label": "Changed",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "typed_count",
+   "fieldtype": "Int",
+   "label": "Typed",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "excluded_count",
+   "fieldtype": "Int",
+   "label": "Excluded",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "red_count",
+   "fieldtype": "Int",
+   "label": "Need attention",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "lines_section",
+   "fieldtype": "Section Break",
+   "label": "Lines"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines",
+   "options": "TS MST Line"
+  },
+  {
+   "fieldname": "summary_section",
+   "fieldtype": "Section Break",
+   "label": "Head totals"
+  },
+  {
+   "fieldname": "summary_html",
+   "fieldtype": "HTML",
+   "label": "Head totals"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-05 16:00:00",
+ "modified_by": "Administrator",
+ "module": "TS Gate Entry",
+ "name": "TS MST Form",
+ "naming_rule": "By script",
+ "owner": "Administrator",
+ "permissions": [
+  {"read": 1, "write": 1, "report": 1, "print": 1, "role": "System Manager"},
+  {"read": 1, "write": 1, "report": 1, "print": 1, "role": "Accounts Manager"},
+  {"read": 1, "write": 1, "report": 1, "print": 1, "role": "Accounts User"},
+  {"read": 1, "write": 1, "report": 1, "print": 1, "role": "TS MST User"},
+  {"read": 1, "report": 1, "print": 1, "role": "CEO"},
+  {"read": 1, "report": 1, "print": 1, "role": "MD"}
+ ],
+ "sort_field": "name",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "department",
+ "track_changes": 1
+}

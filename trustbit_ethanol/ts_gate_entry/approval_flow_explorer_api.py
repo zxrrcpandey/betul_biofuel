@@ -524,7 +524,7 @@ def _trace_mr(doc):
 
 @frappe.whitelist()
 def get_health_check_report():
-	"""Return aggregated Health Check report (all 7 validators).
+	"""Return aggregated Health Check report (all 8 validators).
 
 	Read-only. Role-gated to ALLOWED_ROLES. Uses redis cache (60s TTL) at the
 	validator layer; this endpoint is a thin wrapper.

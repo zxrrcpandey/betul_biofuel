@@ -487,7 +487,7 @@ def execute_cascade(
 		# Step 1 — Purchase Invoices  (deletion index 0)
 		if 0 <= cut_idx:
 			pi_rows = frappe.db.sql(
-				"SELECT name, docstatus FROM `tabPurchase Invoice` WHERE ts_token=%s",
+				"SELECT name, docstatus FROM `tabPurchase Invoice` WHERE ts_token=%s ORDER BY is_return DESC",
 				(token_name,), as_dict=True,
 			)
 			for pi in pi_rows:

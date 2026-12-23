@@ -226,10 +226,10 @@ def _lock(wb):
 	wb.security = WorkbookProtection(workbookPassword=pw, lockStructure=True)
 
 
-def build_workbook(filters):
+def build_workbook(filters, trim=False):
 	"""(xlsx bytes, file name) for the current session user."""
 	f = tj.clean_filters(filters)
-	ctx = tj.load(tj.select_tokens(f, limit=tj.TOKEN_CAP))
+	ctx = tj.load(tj.select_tokens(f, limit=tj.TOKEN_CAP, trim=trim))
 	wb = Workbook()
 	wb._ts_styles = {}
 	_summary(wb.active, f, tj.summary(ctx, f.hide_closed), ctx)
@@ -321,7 +321,7 @@ def build_for_recipient(recipient, week_from, week_to):
 		frappe.set_user(recipient)
 		check_access()
 		content, _name = build_workbook({"from_date": week_from, "to_date": week_to,
-			"older_open": 1, "hide_closed": 0})
+			"older_open": 1, "hide_closed": 0}, trim=True)
 		f = frappe.get_doc({"doctype": "File", "file_name": fname, "is_private": 1, "content": content})
 		f.insert(ignore_permissions=True)
 	except Exception:

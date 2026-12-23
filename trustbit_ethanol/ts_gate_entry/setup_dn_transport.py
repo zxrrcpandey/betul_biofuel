@@ -37,7 +37,23 @@ _FIELDS = {
             "fieldtype": "Data", "insert_after": "ts_tpia_main_batch_number"},
         {"fieldname": "ts_tpia_batch_date", "label": "TPIA Batch Date", "fieldtype": "Date",
             "insert_after": "ts_tpia_secondary_batch_number"},
-    ]
+    ],
+    # Sales truck exit (TS Token.mark_exit): G2 links the Sales Invoice at exit.
+    # No "default" (L227/L367): blank = Block / Invoice Qty, read in ts_token.py.
+    "TS Settings": [
+        {"fieldname": "ts_sales_out_section", "label": "Sales Truck Exit",
+            "fieldtype": "Section Break", "insert_after": "auto_submit_grn"},
+        {"fieldname": "ts_sales_out_qty_mismatch", "label": "Invoice vs weighbridge differs by more than 0.5%",
+            "fieldtype": "Select", "options": "\nBlock\nWarn\nAllow", "permlevel": 1,
+            "insert_after": "ts_sales_out_section",
+            "description": "Blank = Block. Block: the truck waits at G2. Warn: G2 confirms. "
+                "Allow: the truck goes. MD and Sales Manager are told in every case "
+                "(also within 0.5%)."},
+        {"fieldname": "ts_sales_out_dn_qty", "label": "Delivery Note quantity",
+            "fieldtype": "Select", "options": "\nInvoice Qty\nWeighbridge Qty", "permlevel": 1,
+            "insert_after": "ts_sales_out_qty_mismatch",
+            "description": "Blank = Invoice Qty. Weighbridge Qty never goes above the invoice."},
+    ],
 }
 
 

@@ -173,8 +173,11 @@
    "fieldname": "sales_invoice",
    "fieldtype": "Link",
    "label": "Sales Invoice",
-   "mandatory_depends_on": "eval:doc.stock_direction==='Stock OUT'",
-   "options": "Sales Invoice"
+   "options": "Sales Invoice",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Linked by G2 at exit (Link Sales Invoice & Exit on the token).",
+   "search_index": 1
   },
   {
    "fieldname": "column_break_si",
@@ -185,7 +188,8 @@
    "fieldname": "customer_name",
    "fieldtype": "Data",
    "label": "Customer Name",
-   "read_only": 1
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "depends_on": "eval:doc.stock_direction==='Stock IN'",
@@ -361,7 +365,7 @@
    "link_fieldname": "gate_entry"
   }
  ],
- "modified": "2026-08-04 09:30:00",
+ "modified": "2026-12-10 15:38:00",
  "modified_by": "Administrator",
  "module": "TS Gate Entry",
  "name": "TS Gate Entry",
