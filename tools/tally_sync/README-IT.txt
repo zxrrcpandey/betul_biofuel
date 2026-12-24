@@ -30,15 +30,21 @@ Install (logged on as the sync user)
   powershell -ExecutionPolicy Bypass -File BBPL-TallySync.ps1 -Install -Erp https://erpbbpl.com -Companies "Exact Tally company name" -Port 9010
     - several companies: -Companies "Company one;Company two"
     - the program writes ONLY into the companies listed here
-    - it starts by itself at every log-on of this Windows user, from its own copy in %LOCALAPPDATA%\BBPL-TallySync
+    - it starts at once and at every log-on of this Windows user, from its own copy in %LOCALAPPDATA%\BBPL-TallySync
+    - it has no window and nothing in the taskbar. Windows Task Scheduler starts it through wscript.exe (Windows
+      Script Host) and looks every minute: if it is not running, it is started again. If security software
+      blocks it, allow only the two files BBPL-TallySync.vbs and BBPL-TallySync.ps1 in that folder.
+    - installing again on the same ERP address: press only Enter at the key question to keep the saved key
 
 Check
   powershell -ExecutionPolicy Bypass -File BBPL-TallySync.ps1 -Test
     shows whether the ERP key works and whether Tally answers on the port. Changes nothing.
 
 Other
+  -Stop       stop the program; it stays off until -Start (ending it in Task Manager is not enough: it comes back)
+  -Start      start it again
   -SetKey     type in a new key (for example after the key was changed in the ERP)
-  -Uninstall  stop starting at log-on
+  -Uninstall  stop the program and remove its automatic start
   Settings, key and logs: %LOCALAPPDATA%\BBPL-TallySync  (key encrypted for this Windows user only;
   logs kept 30 days, they hold no entry contents)
 

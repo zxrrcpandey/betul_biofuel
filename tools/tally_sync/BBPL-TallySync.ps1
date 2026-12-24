@@ -8,29 +8,36 @@ its own list, and it reports "not reached" only when Tally refused the connectio
 Windows PowerShell 5.1 (part of Windows Server 2019) is enough. Nothing else is installed.
 
   -Install -Erp https://erpbbpl.com -Companies "Company A;Company B" -Port 9000
-        saves the settings for this Windows user, asks for the key, and starts the program at each log-on
+        saves the settings for this Windows user, asks for the key, and starts the program without a window:
+        now, at each log-on, and again within a minute whenever it is not running
+  -Stop        stops the program; it stays off until -Start
+  -Start       starts it again
   -SetKey      asks for the key again (kept encrypted for this Windows user only)
   -Test        checks the ERP key and Tally's port, changes nothing
-  -Uninstall   removes the start at log-on (settings and logs stay)
-  (nothing)    runs until stopped
+  -Uninstall   stops the program and removes its automatic start (settings and logs stay)
+  (nothing)    runs in this window until stopped
 #>
 [CmdletBinding()]
 param(
 	[switch]$Install,
+	[switch]$Stop,
+	[switch]$Start,
 	[switch]$SetKey,
 	[switch]$Test,
 	[switch]$Uninstall,
+	[switch]$Launched,  # set only by the launcher that Windows starts
 	[string]$Erp,
 	[string]$Companies,
 	[int]$Port = 0
 )
 
 $ErrorActionPreference = "Stop"
-$ProgramVersion = "1.0"
+$ProgramVersion = "1.1"
 $Home_ = Join-Path $env:LOCALAPPDATA "BBPL-TallySync"
 $ConfigPath = Join-Path $Home_ "config.json"
 $KeyPath = Join-Path $Home_ "key.dat"
 $LogDir = Join-Path $Home_ "logs"
+$LockPath = Join-Path $Home_ "running.lock"
 $TaskName = "BBPL Tally Sync ($env:USERNAME)"
 $Api = "/api/method/trustbit_ethanol.ts_gate_entry.ts_tally_sync."
 
@@ -56,16 +63,25 @@ function Read-Config {
 	return Get-Content $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
-function Save-Key {
-	$key = Read-Host "API key of the ERP user for this program"
+function Read-Key([string]$Address, [bool]$MayKeep = $false) {
+	# Returns "key:secret" as a SecureString, or $null when the saved key is kept. Saves nothing.
+	Write-Host "The key is for this ERP: $Address"
+	$key = (Read-Host ("API key of the ERP user for this program" + $(if ($MayKeep) { " (only Enter = keep the saved key)" }))).Trim()
+	if ($MayKeep -and -not $key) { Write-Host "The saved key is kept."; return $null }
 	$secret = Read-Host "API secret" -AsSecureString
 	$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
-	$plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-	[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-	if (-not $key.Trim() -or -not $plain) { throw "Key and secret are both needed." }
-	$both = ConvertTo-SecureString ("{0}:{1}" -f $key.Trim(), $plain) -AsPlainText -Force
+	try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim() }
+	finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+	if (-not $key -or -not $plain) { throw "Key and secret are both needed." }
+	if ("$key$plain" -match "[^A-Za-z0-9]") { throw "The key or secret holds a sign that does not belong there. Paste each one with a right-click." }
+	$both = New-Object Security.SecureString
+	foreach ($sign in "${key}:$plain".ToCharArray()) { $both.AppendChar($sign) }
+	return $both
+}
+
+function Save-Key([Security.SecureString]$Both) {
 	# DPAPI, current Windows user: another Windows user on this computer cannot read it
-	ConvertFrom-SecureString $both | Set-Content -Path $KeyPath -Encoding ASCII
+	ConvertFrom-SecureString $Both | Set-Content -Path $KeyPath -Encoding ASCII
 	Write-Host "Key saved for Windows user $env:USERNAME."
 }
 
@@ -172,25 +188,102 @@ function Send-Report([object]$Config, [string]$Lease, [string]$Id, [hashtable]$R
 	# The ERP finds out by itself: the entry goes to Checking and Tally is asked.
 }
 
+function Test-Running {
+	# The running copy keeps the lock file open for itself alone.
+	if (-not (Test-Path $LockPath)) { return $false }
+	try { [IO.File]::Open($LockPath, "Open", "Read", "ReadWrite").Close(); return $false } catch { return $true }
+}
+
+function Wait-Running([bool]$Wanted) {
+	for ($i = 0; $i -lt 20 -and (Test-Running) -ne $Wanted; $i++) { Start-Sleep -Seconds 1 }
+	return (Test-Running) -eq $Wanted
+}
+
+function Get-Task { Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
+
+function Test-Launcher($Launcher) {
+	# The launcher is what Windows starts and stops. When it is gone, this program ends too.
+	return ($null -eq $Launcher) -or (-not $Launcher.HasExited)
+}
+
+# Windows' own script host has no window, and it starts PowerShell without one: nothing in the taskbar.
+$LauncherText = @'
+folder = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
+Set shell = CreateObject("WScript.Shell")
+program = shell.ExpandEnvironmentStrings("%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe")
+WScript.Quit shell.Run("""" & program & """ -NoProfile -ExecutionPolicy Bypass -File """ & folder & "\BBPL-TallySync.ps1"" -Launched", 0, True)
+'@
+
 # ------------------------------------------------------------------- modes
+function Do-Stop {
+	if (Get-Task) {
+		# Switched off first, or the every-minute check would start it again.
+		Disable-ScheduledTask -TaskName $TaskName | Out-Null
+		Stop-ScheduledTask -TaskName $TaskName
+	}
+	if (-not (Wait-Running $false)) { throw "The program is still busy, or runs in another window. Try once more in a few minutes." }
+	Write-Host "Stopped. It stays off until it is started again."
+}
+
+function Do-Start {
+	if (-not (Get-Task)) { throw "Not installed for this Windows user. Run with -Install first." }
+	Enable-ScheduledTask -TaskName $TaskName | Out-Null
+	Start-ScheduledTask -TaskName $TaskName
+	if (Wait-Running $true) { Write-Host "Running, without a window." }
+	else { Write-Warning "It did not start. A policy on this computer may block Windows Script Host (wscript.exe) or PowerShell." }
+}
+
 function Do-Install {
 	if (-not $Erp -or -not $Erp.StartsWith("https://")) { throw "Give -Erp with https://, for example -Erp https://erpbbpl.com" }
 	$list = @($Companies -split ";" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 	if ($list.Count -eq 0) { throw 'Give -Companies, the Tally company names separated by ";"' }
 	if ($Port -lt 1 -or $Port -gt 65535) { throw "Give -Port, the port Tally listens on for this Windows user (for example 9000)." }
 	New-Item -ItemType Directory -Path $Home_ -Force | Out-Null
-	@{ erp = $Erp.TrimEnd("/"); companies = $list; port = $Port } | ConvertTo-Json | Set-Content $ConfigPath -Encoding UTF8
-	Save-Key
+	# A saved key is offered again only for the same ERP address.
+	$old = try { Read-Config } catch { $null }
+	$mayKeep = ($null -ne $old) -and ($old.erp -eq $Erp.TrimEnd("/")) -and (Test-Path $KeyPath)
+	# Asked first: until the answer is complete, a connection that is on goes on.
+	$key = Read-Key $Erp.TrimEnd("/") $mayKeep
+	$task = Get-Task
+	$wasOn = $task -and ("$($task.State)" -ne "Disabled")
+	$done = $false
+	try {
+		if ($task -or (Test-Running)) { Do-Stop }
+		Save-Install $list $key
+		$done = $true
+	} finally {
+		if (-not $done -and $wasOn) { Do-Start }
+	}
+	Write-Host "Installed. It starts at each log-on of $env:USERNAME, and within a minute whenever it is not running."
+	Do-Start
+	Do-Test  # says at once when the ERP refuses the key
+}
+
+function Save-Install([string[]]$List, [Security.SecureString]$Key) {
+	# The old key goes before the new address is written: a key never meets another ERP's address.
+	if ($Key -and (Test-Path $KeyPath)) { Remove-Item $KeyPath -Force }
+	@{ erp = $Erp.TrimEnd("/"); companies = $List; port = $Port } | ConvertTo-Json | Set-Content $ConfigPath -Encoding UTF8
+	if ($Key) { Save-Key $Key }
 	# The task runs a copy in this user's own folder, never the file from wherever it was installed.
 	$copy = Join-Path $Home_ "BBPL-TallySync.ps1"
 	if ($PSCommandPath -ne $copy) { Copy-Item -Path $PSCommandPath -Destination $copy -Force }
-	$action = New-ScheduledTaskAction -Execute "powershell.exe" `
-		-Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $copy)
-	$trigger = New-ScheduledTaskTrigger -AtLogOn -User ("{0}\{1}" -f $env:USERDOMAIN, $env:USERNAME)
+	$launcher = Join-Path $Home_ "BBPL-TallySync.vbs"
+	Set-Content -Path $launcher -Value $LauncherText -Encoding ASCII
+	$action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot "System32\wscript.exe") -Argument ('//B //Nologo "{0}"' -f $launcher)
+	# At log-on, and a look every minute: while it runs, IgnoreNew makes that look do nothing.
+	$triggers = @(
+		(New-ScheduledTaskTrigger -AtLogOn -User ("{0}\{1}" -f $env:USERDOMAIN, $env:USERNAME)),
+		(New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1))
+	)
 	$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
-		-RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-	Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-	Write-Host "Installed. It starts at each log-on of $env:USERNAME. Run -Test now."
+		-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+	Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Settings $settings -Force | Out-Null
+}
+
+function Do-Uninstall {
+	Do-Stop
+	if (Get-Task) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false }
+	Write-Host "Automatic start removed. Settings, key and logs are still in $Home_"
 }
 
 function Do-Test {
@@ -213,15 +306,27 @@ function Do-Run {
 	New-Item -ItemType Directory -Path $Home_ -Force | Out-Null
 	# One copy per Windows user: the second one cannot open the lock file and ends.
 	try {
-		$lock = [IO.File]::Open((Join-Path $Home_ "running.lock"), "OpenOrCreate", "ReadWrite", "None")
+		$lock = [IO.File]::Open($LockPath, "OpenOrCreate", "ReadWrite", "None")
 	} catch {
 		Write-Log "Another copy is running. This one ends."
 		return
 	}
+	$launcher = $null
+	if ($Launched) {
+		try {
+			$launcher = Get-Process -Id (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+			[void]$launcher.Handle  # keeps hold of this one process, not of a later one with the same number
+		} catch {
+			# Already stopped again. If it should run, Windows starts the next copy within a minute.
+			Write-Log ("launcher not found ({0}), this copy ends" -f $_.Exception.Message)
+			$lock.Close()
+			return
+		}
+	}
 	$machine = "{0}\{1}" -f $env:COMPUTERNAME, $env:USERNAME
 	$lease = ""
 	Write-Log ("started, version {0}, {1}, port {2}" -f $ProgramVersion, $machine, $config.port)
-	while ($true) {
+	while (Test-Launcher $launcher) {
 		Remove-OldLogs
 		$wait = 60
 		try {
@@ -233,6 +338,7 @@ function Do-Run {
 			$down = $false
 			foreach ($m in @($batch.messages)) {
 				if ($null -eq $m) { continue }
+				if (-not (Test-Launcher $launcher)) { break }  # stopped: the ERP asks Tally about the rest first
 				$body = [Convert]::FromBase64String($m.body_b64)
 				$seconds = [int]$m.timeout_seconds
 				if ($down) {
@@ -258,12 +364,17 @@ function Do-Run {
 			Write-Log ("ERP call failed: {0}" -f $_.Exception.Message)
 			$wait = 60
 		}
-		Start-Sleep -Seconds ([Math]::Max(5, [Math]::Min($wait, 900)))
+		$wait = [Math]::Max(5, [Math]::Min($wait, 900))
+		for ($i = 0; $i -lt $wait -and (Test-Launcher $launcher); $i++) { Start-Sleep -Seconds 1 }
 	}
+	Write-Log "stopped"
+	$lock.Close()
 }
 
 if ($Install) { Do-Install }
-elseif ($SetKey) { Save-Key }
+elseif ($Stop) { Do-Stop }
+elseif ($Start) { Do-Start }
+elseif ($SetKey) { Save-Key (Read-Key (Read-Config).erp) }
 elseif ($Test) { Do-Test }
-elseif ($Uninstall) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false; Write-Host "Start at log-on removed." }
+elseif ($Uninstall) { Do-Uninstall }
 else { Do-Run }
