@@ -193,10 +193,13 @@ def token_query(doctype, txt, searchfield, start, page_len, filters):
 
 
 def guard_no_bill_tick(doc, method=None):
-	"""Item.validate — only the IT Head changes "Supplier Invoice not required on GRN"."""
-	new = cint(doc.get(NO_BILL_FIELD))
-	old = 0 if doc.is_new() else cint(doc.get_db_value(NO_BILL_FIELD))
-	if new == old or frappe.session.user == "Administrator" or "IT Head" in frappe.get_roles():
+	"""Item.validate — only the IT Head changes the two GRN ticks of an Item."""
+	if frappe.session.user == "Administrator" or "IT Head" in frappe.get_roles():
 		return
-	frappe.throw("Only the IT Head can change <b>Supplier Invoice not required on GRN</b>.",
-		title="Not permitted", exc=frappe.PermissionError)
+	for field, label in ((NO_BILL_FIELD, "Supplier Invoice not required on GRN"),
+			("ts_grain_item", "Grain: quality check needed before GRN")):
+		new = cint(doc.get(field))
+		if not doc.meta.has_field(field) or new == (0 if doc.is_new() else cint(doc.get_db_value(field))):
+			continue
+		frappe.throw("Only the IT Head can change <b>{0}</b>.".format(label),
+			title="Not permitted", exc=frappe.PermissionError)

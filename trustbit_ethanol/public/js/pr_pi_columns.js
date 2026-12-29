@@ -136,5 +136,8 @@ frappe.ui.form.on("Purchase Invoice", {
 	refresh(frm) {
 		_force_grid_columns(frm, "Purchase Invoice Item");
 		_add_bbpl_pi_print_button(frm);
+		// Two-row grain GRN: what the Debit Note already takes (built and escaped on the server).
+		const note = frm.doc.__onload && frm.doc.__onload.ts_debit_note;
+		if (note) frm.set_intro(note, "orange");
 	}
 });

@@ -292,6 +292,8 @@ doc_events = {
 			"trustbit_ethanol.ts_gate_entry.ts_vehicle_origin_propagation.pr_backfill_vehicle",
 			# v2.28 Executive Hold — no GRN against a held PO
 			"trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
+			# Grain: quality check needed, then accepted + Non Accepted rows (TS Settings switch, off by default)
+			"trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn.split_receipt",
 		],
 		"validate": [
 			"trustbit_ethanol.ts_gate_entry.ts_pr_bill_check.validate_unique_supplier_bill",
@@ -360,7 +362,10 @@ doc_events = {
 	},
 	# v2.28 Executive Hold — no payment against a held PO (core has no On-Hold check on PE)
 	"Payment Entry": {
-		"validate": "trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
+		"validate": [
+			"trustbit_ethanol.ts_gate_entry.ts_po_approval.block_docs_against_held_po",
+			"trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn.warn_open_debit_note",
+		],
 	},
 	# v2.32.0 — Executive PWA lock-screen alerts. Hooking the bell row itself
 	# means EVERY existing producer (approval hub, escalations, budget,
@@ -530,6 +535,8 @@ after_migrate = [
 	"trustbit_ethanol.ts_gate_entry.setup_rfq_dimensions.seed_rfq_dimension_fields",
 	# v2.43.1 — CEO/MD read-only access to the audit trail (Version / Activity Log / Comment / View Log / Access Log)
 	"trustbit_ethanol.ts_gate_entry.setup_activity_trail_perms.seed_activity_trail_permissions",
+	# Grain quality split: switch + warehouse on TS Settings, mark on Purchase Receipt Item
+	"trustbit_ethanol.ts_gate_entry.ts_grain_quality_grn.seed_fields",
 	# v2.46.0 — RGP Phase A1: ts_rgp_enabled kill switch + "RGP Service" purpose route (flag-gated routing, O-2)
 	"trustbit_ethanol.ts_gate_entry.setup_rgp.setup_rgp",
 ]

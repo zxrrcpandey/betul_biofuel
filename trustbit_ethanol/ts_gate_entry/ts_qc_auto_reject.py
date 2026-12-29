@@ -110,6 +110,7 @@ def _mark_prs_rejected_and_draft_return(token, qi_doc):
 						"rate": flt(item.rate),
 						"uom": item.uom,
 						"warehouse": item.warehouse,
+						"cost_center": item.cost_center,
 						"purchase_receipt_item": item.name,
 						"purchase_order": item.purchase_order,
 						"purchase_order_item": item.purchase_order_item,
