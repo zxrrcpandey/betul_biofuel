@@ -382,11 +382,26 @@ def _lock_materials_after_draft(doc):
 	if doc.is_new():
 		return
 	# the STORED flow type: changing it in the same save must not open the lock
-	old = frappe.db.get_value(doc.doctype, doc.name, ["ts_variance_status", "flow_type", "actual_produced_qty"], as_dict=True)
+	old = frappe.db.get_value(doc.doctype, doc.name, ["ts_variance_status", "flow_type", "actual_produced_qty", "bom"],
+	                          as_dict=True, for_update=True)
 	if not old or old.ts_variance_status in (None, "Draft"):
 		return
 	if (old.flow_type or "Single") != (doc.flow_type or "Single"):
 		frappe.throw(_("The flow of a run is locked after Draft."), title=_("Flow locked"))
+	# 30 Dec 2026 — both flows: the BOM is fixed after Draft
+	if old.bom and old.bom != doc.bom:
+		frappe.throw(_bi(
+			_("<b>The BOM is locked.</b><br>This run is no longer Draft, so its BOM cannot change.<br><br><b>What to do:</b><ul>"
+			  "<li><b>Not released yet:</b> ask an Admin (System Manager) to Reject the release, then use "
+			  "<b>Revise &amp; Reopen</b>.</li>"
+			  "<li><b>Already released:</b> ask the IT Head to remove this run with <b>Production Cascade Delete</b>, "
+			  "then enter it again with the right BOM.</li></ul>"),
+			"<b>BOM लॉक है।</b><br>यह run अब Draft में नहीं है, इसलिए इसका BOM नहीं बदल सकते।<br><br><b>क्या करें:</b><ul>"
+			"<li><b>अभी release नहीं हुआ:</b> Admin (System Manager) से Release Reject करवाएँ, फिर "
+			"<b>Revise &amp; Reopen</b> दबाएँ।</li>"
+			"<li><b>Release हो चुका है:</b> IT Head से कहें कि <b>Production Cascade Delete</b> से यह run हटाएँ, फिर "
+			"सही BOM के साथ दोबारा भरें।</li></ul>"),
+			title=_("BOM locked"))
 	if old.flow_type == "Multiple":
 		return
 	def rows(rr):

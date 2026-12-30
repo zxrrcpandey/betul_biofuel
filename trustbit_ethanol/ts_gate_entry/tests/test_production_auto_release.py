@@ -340,6 +340,35 @@ def run():
 		frappe.set_user(PM)
 		assert mine(d) and mine(other)
 
+	def bom_locked_after_draft():
+		switch(0)
+		other = frappe.db.get_value("BOM", {"name": ["!=", bom], "docstatus": 1, "company": tmpl.company}, "name")
+		company = frappe.db.get_value("Company", {"name": ["!=", tmpl.company]}, "name")
+		d = make()
+		d.reload()
+		d.bom = other
+		d.save()  # a Draft run may change its BOM
+		d.bom = bom
+		d.save()
+		rel.submit_for_release(d.name)
+		for status in ("Pending Stores Release", "Released", "Awaiting Distribution", "Completed", "Rejected"):
+			for flow in ("Single", "Multiple"):
+				frappe.db.set_value(rel.DOCTYPE, d.name, {"ts_variance_status": status, "flow_type": flow})
+				for user in (PM, "Administrator"):
+					frappe.set_user(user)
+					for value in (other, None):
+						d = frappe.get_doc(rel.DOCTYPE, d.name)
+						d.bom = value
+						assert "The BOM is locked" in throws(d.save), (status, flow, user, value)
+					d = frappe.get_doc(rel.DOCTYPE, d.name)
+					d.company = company
+					d.save()  # BOM unchanged: still saves, and the read-only company is put back
+					assert frappe.db.get_value(rel.DOCTYPE, d.name, ["bom", "company"]) == (bom, tmpl.company)
+		frappe.db.set_value(rel.DOCTYPE, d.name, {"ts_variance_status": "Draft", "flow_type": "Single"})
+		d = frappe.get_doc(rel.DOCTYPE, d.name)
+		d.bom = other
+		d.save()  # Draft again (Revise & Reopen): free again
+
 	def quantities_locked_after_draft():
 		d = make(distribution=1)
 		d.reload()
@@ -405,6 +434,7 @@ def run():
 			(release_cannot_be_cancelled_while_waiting, "waiting run: its release cannot be cancelled, cascade can"),
 			(completed_run_cancels_as_before, "completed run: cancel works as before"),
 			(creators_see_their_own_runs, "creator sees own waiting runs only, PM sees all"),
+			(bom_locked_after_draft, "BOM locked after Draft, both flows"),
 			(quantities_locked_after_draft, "produced quantities locked after Draft"),
 			(single_row_save_is_refused, "one row saved on its own: refused after Draft")]:
 		try:
