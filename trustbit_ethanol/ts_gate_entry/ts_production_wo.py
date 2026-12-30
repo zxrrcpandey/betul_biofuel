@@ -161,12 +161,34 @@ def bom_config(bom, flow_type="Single"):
 	        "releaser_role": row.releaser_role or None}
 
 
+def _item_config_cost_center(bom, flow_type="Single"):
+	"""Cost centre of the same item's row in the BOM-wise table, for a BOM that has no
+	row of its own (a revised BOM gets a new name). Cost centre ONLY: the source
+	warehouse and the releaser stay per BOM. Same company; the newest BOM's row wins; a
+	row left blank on purpose is respected. Single flow only, like bom_config."""
+	if not bom or (flow_type or "Single") != "Single":
+		return None
+	row = frappe.db.sql("""
+		SELECT c.cost_center FROM `tabBOM` b
+		JOIN `tabBOM` o ON o.item = b.item AND o.company = b.company
+		JOIN `tabTS Production BOM Config` c ON c.bom = o.name
+		     AND c.parent = 'TS Settings' AND c.parentfield = 'ts_production_bom_configs'
+		JOIN `tabCost Center` cc ON cc.name = c.cost_center
+		     AND cc.disabled = 0 AND cc.is_group = 0 AND cc.company = b.company
+		WHERE b.name = %(bom)s AND NOT EXISTS (
+			SELECT 1 FROM `tabTS Production BOM Config` x WHERE x.bom = b.name
+			AND x.parent = 'TS Settings' AND x.parentfield = 'ts_production_bom_configs')
+		ORDER BY o.creation DESC, c.idx LIMIT 1""", {"bom": bom})
+	return row[0][0] if row else None
+
+
 def resolve_production_cost_center(pe):
 	"""The authoritative cost centre for a production run's Stock Entries.
 
 	Department-wise (user decision): the run's main TS Production BOM Category
 	carries a `cost_center`. Resolution order:
-	  0. the per-BOM config row on TS Settings (v2.41, Single flow only);
+	  0. the per-BOM config row on TS Settings (v2.41, Single flow only); a BOM with
+	     no row takes the cost centre of the same item's newest row;
 	  1. the connector's main (is_production=1) category cost_center;
 	  2. any active category whose BOM output item == the run's production item;
 	  3. TS Settings.ts_production_mr_cost_center (the existing MR fallback);
@@ -176,6 +198,8 @@ def resolve_production_cost_center(pe):
 	# 0) per-BOM config (needs pe.bom + pe.flow_type in the caller's field list)
 	cc = bom_config(getattr(pe, "bom", None),
 	                getattr(pe, "flow_type", None) or "Single")["cost_center"]
+	if not cc:
+		cc = _item_config_cost_center(getattr(pe, "bom", None), getattr(pe, "flow_type", None))
 	# 1) connector main category — must not clobber step 0 (unreachable together
 	# today: bom_connector is Multiple-only; belt-and-suspenders for desk/DB edits)
 	conn = getattr(pe, "bom_connector", None)
